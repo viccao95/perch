@@ -1,4 +1,5 @@
 """Read only the selected thread's descendants and public activity summaries."""
+_en = globals().get('perchEnglish', False)
 import json, sqlite3, time, uuid, datetime
 from pathlib import Path
 
@@ -44,21 +45,21 @@ def summary(row,home):
         label=""
         if kind=="event_msg":
             if typ=="task_started":
-                status="active";label="开始任务";started=at
+                status="active";label=('Task started' if _en else "开始任务");started=at
             elif typ=="task_complete":
-                status="done";label="任务完成"
+                status="done";label=('Task complete' if _en else "任务完成")
             elif typ=="turn_aborted":
-                status="stopped";label="任务中断"
+                status="stopped";label=('Task interrupted' if _en else "任务中断")
             elif typ=="turn_failed":
-                status="failed";label="任务失败"
+                status="failed";label=('Task failed' if _en else "任务失败")
         elif kind=="response_item":
             if typ=="message" and p.get("role")=="assistant" and p.get("phase") in ("commentary","final_answer"):
                 label=" ".join(str(c.get("text","")) for c in (p.get("content") or []) if isinstance(c,dict) and c.get("type")=="output_text")
                 if p.get("phase")=="final_answer":status="done"
             elif typ in ("function_call","custom_tool_call"):
-                label="调用工具 · "+str(p.get("name") or "工具")[:80]
+                label=('Calling · ' if _en else "调用工具 · ")+str(p.get("name") or ('Tool' if _en else "工具"))[:80]
             elif typ in ("function_call_output","custom_tool_call_output"):
-                label="工具已返回"
+                label=('Tool returned' if _en else "工具已返回")
         if label:
             updated=at or updated
             events.append(dict(at=at,text=" ".join(label.split())[:360]))
@@ -154,7 +155,7 @@ def scan(home,root,remote,selected=()):
         parent=c.execute("select cwd from threads where id=?",(root,)).fetchone()
         def allowed(row):
             return bool(row) and (not remote or within(Path(row["cwd"]).resolve(),scope))
-        if not allowed(parent):raise ValueError("会话未索引或不在允许的工作区")
+        if not allowed(parent):raise ValueError(('Session not indexed or outside workspace' if _en else "会话未索引或不在允许的工作区"))
         result=[];seen={root};limited=False
         def descend(pid,depth):
             nonlocal limited
@@ -176,4 +177,4 @@ def scan(home,root,remote,selected=()):
 
 if "request" in globals():
     try: print(json.dumps(scan(Path.home()/".codex",request["thread"],remoteMode,request.get("selected","").split(",")[:64])))
-    except (ValueError,sqlite3.Error,OSError) as e: print(json.dumps(dict(error="读取子会话失败 · "+str(e)[:140])))
+    except (ValueError,sqlite3.Error,OSError) as e: print(json.dumps(dict(error=('Could not read subagents · ' if _en else "读取子会话失败 · ")+str(e)[:140])))

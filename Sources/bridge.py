@@ -1,4 +1,5 @@
 """Perch SSH bridge. Uses only the current user's private local output pipes."""
+_en = globals().get('perchEnglish', False)
 import os,sys,json,time,stat,subprocess,selectors,socket,shlex,sqlite3,re,tempfile,base64,hashlib,uuid,glob,signal
 from pathlib import Path
 HOME=Path.home()
@@ -8,6 +9,11 @@ TARGET=HOME/'.local/share/perch/bridge.py'
 HOOKS=HOME/'.codex/hooks.json'
 SOCK=Path('/tmp')/('perch-'+str(os.getuid()))
 PYTHON='/usr/bin/python3'
+legacy=HOME/'.local/share/codex-companion/bridge.py'
+try:
+    if legacy.is_file() and HOOKS.is_file() and str(legacy) in HOOKS.read_text():
+        SOCK=Path('/tmp')/('cc32-'+str(os.getuid()))
+except (OSError,UnicodeError):pass
 LIMIT=2*1024*1024
 
 def emit(**v):
@@ -161,12 +167,48 @@ def dbrows():
         rows=c.execute("SELECT id,coalesce(nullif(name,''),title),cwd FROM threads WHERE archived=0 AND (cwd=? OR cwd LIKE ?) ORDER BY updated_at DESC LIMIT 300",(str(ROOT),str(ROOT)+'/%'))
         return [dict(id=i,title=(t or '')[:256],cwd=d) for i,t,d in rows if Path(d).resolve().is_relative_to(ROOT)]
 
+def context_at(session,start):
+    """Read bounded, public progress metadata only when a command begins."""
+    import datetime
+    try:
+        home=HOME/'.codex'
+        with sqlite3.connect((home/'state_5.sqlite').as_uri()+'?mode=ro',uri=True,timeout=.1) as db:
+            row=db.execute("SELECT rollout_path,cwd FROM threads WHERE id=? AND archived=0",(session,)).fetchone()
+        if not row or not Path(row[1]).resolve().is_relative_to(ROOT):return {}
+        path=Path(row[0]).resolve()
+        if path.suffix!='.jsonl' or not path.is_relative_to((home/'sessions').resolve(strict=True)):return {}
+        with path.open('rb') as f:
+            offset=max(0,f.seek(0,2)-256*1024)
+            f.seek(offset)
+            lines=f.read(256*1024).splitlines()
+        if offset:lines=lines[1:]
+        for raw in reversed(lines):
+            if len(raw)>65536 or b'"event_msg"' not in raw:continue
+            try:
+                record=json.loads(raw)
+                if record.get('type')!='event_msg':continue
+                stamp=datetime.datetime.fromisoformat(record['timestamp'].replace('Z','+00:00')).timestamp()
+                if stamp>start:continue
+                event=record['payload']
+                turn=event.get('turn_id')
+                if not turn:continue
+                if event.get('type') in ('task_complete','turn_aborted'):return {}
+                if event.get('type')=='task_started':return dict(turn=turn)
+                item=event.get('item') or event
+                if item.get('type') in ('UserMessage','user_message'):return dict(turn=turn)
+                if item.get('type')=='AgentMessage' and item.get('phase')=='commentary':
+                    text=' '.join(v['text'] for v in item.get('content',[]) if isinstance(v,dict) and isinstance(v.get('text'),str))
+                    return dict(turn=turn,step=item.get('id') or record['timestamp'],label=' '.join(text.split())[:200])
+            except (KeyError,AttributeError,TypeError,ValueError,RecursionError):continue
+    except (OSError,RuntimeError,ValueError,sqlite3.Error,TypeError):pass
+    return {}
+
 def watch(session):
     private()
     dest=SOCK/(sid(session)+'.fifo')
-    if not any(r['id']==session for r in dbrows()):raise ValueError('会话不在当前工作区')
+    if not any(r['id']==session for r in dbrows()):raise ValueError(('Session outside current workspace' if _en else '会话不在当前工作区'))
     s=receiver(session)
-    if s:raise ValueError('该会话已有监听器')
+    if s:raise ValueError(('This session already has a listener' if _en else '该会话已有监听器'))
     if not dest.exists():
         try:os.mkfifo(dest,0o600)
         except FileExistsError:pass
@@ -183,7 +225,7 @@ def watch(session):
             if data is not None:
                 k=data['id']
                 if 'cmd' in data:
-                    active[k]=dict(data,buf=bytearray(),dirty=True)
+                    active[k]=dict(data,buf=bytearray(),dirty=True,context=context_at(session,data["start"]))
                 elif k in active:
                     a=active[k]
                     if 'chunk' in data:
@@ -195,7 +237,7 @@ def watch(session):
             if now-last>.09:
                 for k,a in list(active.items()):
                     if a['dirty'] or now-beat>2:
-                        emit(id=k,cmd=a['cmd'],cwd=a['cwd'],output=a['buf'].decode('utf8','replace'),elapsed=round(time.time()-a['start'],1),code=a.get('exit'))
+                        emit(id=k,cmd=a['cmd'],cwd=a['cwd'],start=a['start'],**a['context'],output=a['buf'].decode('utf8','replace'),elapsed=round(time.time()-a['start'],1),code=a.get('exit'))
                         a['dirty']=False
                     if 'exit' in a:del active[k]
                 last=now
@@ -205,33 +247,33 @@ def watch(session):
 
 def readfile(path):
     st=path.lstat()
-    if not stat.S_ISREG(st.st_mode) or st.st_size>LIMIT:raise ValueError('仅支持 2 MB 以内的普通文件')
+    if not stat.S_ISREG(st.st_mode) or st.st_size>LIMIT:raise ValueError(('Only regular files up to 2 MB are supported' if _en else '仅支持 2 MB 以内的普通文件'))
     with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb') as f:
         st=os.fstat(f.fileno());raw=f.read(LIMIT+1)
-    if len(raw)>LIMIT or b'\0' in raw:raise ValueError('文件过大或非文本')
+    if len(raw)>LIMIT or b'\0' in raw:raise ValueError(('File too large or not text' if _en else '文件过大或非文本'))
     return raw.decode('utf8'),hashlib.sha256(raw).hexdigest(),st
 
 def files(req):
     rel=Path(req['path'])
     path=ROOT/rel
     if rel.is_absolute() or '..' in rel.parts or path.resolve()!=path or not path.is_relative_to(ROOT) or '.git' in rel.parts:
-        raise ValueError('超出工作区或包含符号链接')
+        raise ValueError(('Outside workspace or symlink' if _en else '超出工作区或包含符号链接'))
     if req['op']=='list':
         rows=[dict(name=e.name,folder=e.is_dir(follow_symlinks=False)) for e in os.scandir(path) if e.name!='.git' and not e.is_symlink() and (e.is_file() or e.is_dir())]
         return dict(items=sorted(rows,key=lambda i:(not i['folder'],i['name'].lower()))[:1500])
     text,rev,st=readfile(path)
     if req['op']=='read':return dict(text=text,rev=rev)
     if req['op']!='save' or not rel.parts:raise ValueError('invalid operation')
-    if st.st_uid!=os.getuid() or st.st_nlink!=1 or st.st_mode&0o7000:raise ValueError('不支持其他用户、特殊权限或硬链接文件')
+    if st.st_uid!=os.getuid() or st.st_nlink!=1 or st.st_mode&0o7000:raise ValueError(('Other owners, special permissions and hard links are not supported' if _en else '不支持其他用户、特殊权限或硬链接文件'))
     raw=req['text'].encode()
-    if len(raw)>LIMIT or b'\x00' in raw:raise ValueError('文件过大或非文本')
-    if rev!=req['rev']:raise ValueError('开发机文件已变化，已阻止覆盖。请复制草稿后重新打开。')
+    if len(raw)>LIMIT or b'\x00' in raw:raise ValueError(('File too large or not text' if _en else '文件过大或非文本'))
+    if rev!=req['rev']:raise ValueError(('Remote file changed. Saving blocked. Copy your draft before reopening.' if _en else '开发机文件已变化，已阻止覆盖。请复制草稿后重新打开。'))
     tmp=None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
             tmp=Path(f.name);f.write(raw);f.flush();os.fsync(f.fileno())
             os.fchown(f.fileno(),-1,st.st_gid);os.fchmod(f.fileno(),stat.S_IMODE(st.st_mode))
-        if path.resolve()!=path or readfile(path)[1]!=rev or path.lstat().st_ino!=st.st_ino:raise ValueError('开发机文件已变化')
+        if path.resolve()!=path or readfile(path)[1]!=rev or path.lstat().st_ino!=st.st_ino:raise ValueError(('Remote file changed' if _en else '开发机文件已变化'))
         os.replace(tmp,path)
         return dict(rev=hashlib.sha256(raw).hexdigest())
     finally:

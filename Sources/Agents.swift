@@ -10,7 +10,7 @@ struct AgentNode:Decodable,Identifiable {
  let events:[AgentUpdate]
  let commands:[RecordedCommand]?
  var badge:String {
-  ["active":"执行中","quiet":"暂无新进展","done":"已完成","stopped":"已中断","failed":"失败","closed":"已关闭"][state] ?? "状态未知"
+  ["active":tr("执行中","Running"),"quiet":tr("暂无新进展","No recent activity"),"done":tr("已完成","Completed"),"stopped":tr("已中断","Interrupted"),"failed":tr("失败","Failed"),"closed":tr("已关闭","Closed")][state] ?? tr("状态未知","Unknown")
  }
  var tint:Color {
   switch state {
@@ -28,7 +28,7 @@ struct AgentPane:View{
  var thread:String? {
   if m.autoProject {
    switch m.currentRoute {
-   case .local(let id) where m.page != 4 && dev.match=="本机":return id
+   case .local(let id) where m.page != 4 && dev.match==tr("本机","Local"):return id
    case .remote(let id) where m.page==4 && dev.chosen?.id.lowercased()==id:return id
    default:return nil
    }
@@ -43,8 +43,8 @@ struct AgentPane:View{
   }else{
    VStack(spacing:10){
     Image(systemName:"person.2").font(.title)
-    Text("等待匹配当前会话").fontWeight(.medium)
-    Text("请打开一个 Codex 对话，或关闭自动匹配并在执行日志里选择会话。").multilineTextAlignment(.center)
+    Text(tr("等待匹配当前会话","Waiting for a session")).fontWeight(.medium)
+    Text(tr("请打开一个 Codex 对话，或关闭自动匹配并在执行日志里选择会话。","Open a Codex chat or turn off Auto-follow and select a session in the activity log.")).multilineTextAlignment(.center)
    }.foregroundStyle(.secondary).padding()
   }
  }
@@ -88,7 +88,8 @@ struct ChildTerminal:View {
  let agent:AgentNode,place:Place
  @ObservedObject var stream:Developer
  @State private var local=[Entry]()
- @State private var pick:String?
+ @State private var focus=CommandFocus()
+ @State private var jump=0
  @State private var follow=true
  func sample(){
   guard !place.remote,m.panel?.isVisible==true else{return}
@@ -99,61 +100,66 @@ struct ChildTerminal:View {
   if !place.remote {return local}
   return stream.rows.compactMap{p in
    guard let id=p.id,let cmd=p.cmd else{return nil}
-   return Entry(id:"pipe-"+id,time:"",cmd:cmd,output:p.output ?? "",cwd:p.cwd ?? "",status:p.code.map{"退出 "+String($0)} ?? "LIVE",elapsed:String(format:"%.1fs",p.elapsed ?? 0))
+   return Entry(id:"pipe-"+id,time:"",cmd:cmd,output:p.output ?? "",cwd:p.cwd ?? "",status:p.code.map{tr("退出 ","Exit ")+String($0)} ?? "LIVE",elapsed:String(format:"%.1fs",p.elapsed ?? 0))
   }
  }
  var history:[Entry] {
   (agent.commands ?? []).map{h in
-   Entry(id:"log-"+h.id,time:Date(timeIntervalSince1970:Double(h.at)).formatted(date:.omitted,time:.standard),cmd:h.cmd,output:h.output,cwd:"",status:"记录",elapsed:h.code.map{"退出 "+String($0)} ?? "")
+   Entry(id:"log-"+h.id,time:Date(timeIntervalSince1970:Double(h.at)).formatted(date:.omitted,time:.standard),cmd:h.cmd,output:h.output,cwd:"",status:tr("记录","History"),elapsed:h.code.map{tr("退出 ","Exit ")+String($0)} ?? "")
   }
  }
  var body:some View {
   let packets=live
   let commands=packets+history
-  let selected=commands.first{$0.id==pick} ?? packets.first{$0.status=="LIVE"} ?? commands.first
+  let selected=focus.current(commands)
   VStack(alignment:.leading,spacing:7){
    HStack{
     Image(systemName:"terminal")
-    Text("命令与输出").fontWeight(.medium)
+    Text(tr("命令与输出","Commands & output")).fontWeight(.medium)
     Spacer()
     if place.remote && !["done","closed","stopped","failed"].contains(agent.state) {
      Text(stream.stream).font(.caption).lineLimit(1).help(stream.stream)
     }
-    if !place.remote {Button("配置 Hook"){m.setup(true)}.font(.caption)}
+    if !place.remote {Button(tr("配置 Hook","Configure hook")){m.setup(true)}.font(.caption)}
    }
    if let e=selected {
     if !e.cwd.isEmpty {Text(verbatim:e.cwd).font(.caption).lineLimit(1).truncationMode(.head).help(e.cwd)}
-    if e.status=="记录" {Text("会话记录 "+e.elapsed).font(.caption).foregroundStyle(.secondary)}
+    if e.status==tr("记录","History") {Text(tr("会话记录 ","Session log ")+e.elapsed).font(.caption).foregroundStyle(.secondary)}
     HStack{
      Menu {
-      Button("跟随最新命令"){pick=nil;follow=true}
+      Button(tr("跟随最新命令","Follow latest command")){focus.resume();follow=true;jump+=1}
       ForEach(commands){cmd in
-       Button(cmd.status+"  "+String(cmd.cmd.prefix(45))){pick=cmd.id}
+       Button((cmd.risk == nil ? "" : "⚠︎ ")+cmd.status+"  "+String(cmd.cmd.prefix(45))){focus.pinned=cmd.id}
       }
-     }label:{Text(pick==nil ? "跟随最新 · "+String(commands.count)+" 条":"选择命令").lineLimit(1)}.menuStyle(.borderlessButton)
+     }label:{Label(String(commands.count),systemImage:focus.automatic ? "terminal":"pin.fill").lineLimit(1)}.menuStyle(.borderlessButton)
+     FollowLatest(active:focus.automatic){focus.resume();follow=true;jump+=1}
      Text(e.status).foregroundStyle(e.status=="LIVE" ? Color.green:.secondary)
      Text(e.time.isEmpty ? e.elapsed:e.time).monospacedDigit().lineLimit(1)
     }.font(.caption)
+    if let risk=e.risk {RiskNotice(risk:risk)}
     ScrollViewReader{proxy in
      ScrollView{
       VStack(alignment:.leading,spacing:6){
-       Text(verbatim:"$ "+e.cmd).foregroundStyle(Color(red:0.52,green:0.88,blue:0.81))
-       Text(verbatim:e.output.isEmpty ? (e.status=="LIVE" ? "等待输出…":"暂无记录的输出"):e.output).foregroundStyle(.white)
+       Text(verbatim:"$ "+e.cmd).foregroundStyle(e.risk?.tint ?? Color(red:0.52,green:0.88,blue:0.81))
+       Text(verbatim:e.output.isEmpty ? (e.status=="LIVE" ? tr("等待输出…","Waiting for output…"):tr("暂无记录的输出","No output recorded")):e.output).foregroundStyle(.white)
        Color.clear.frame(height:1).id("bottom")
       }.frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).font(.system(size:11,design:.monospaced)).padding(8)
      }.frame(height:182).background(Color(red:0.09,green:0.1,blue:0.13),in:RoundedRectangle(cornerRadius:7))
+      .onChange(of:jump){_,_ in proxy.scrollTo("bottom",anchor:.bottom)}
+      .onChange(of:e.id){_,_ in if follow {proxy.scrollTo("bottom",anchor:.bottom)}}
       .onChange(of:e.output,initial:true){_,_ in if follow {proxy.scrollTo("bottom",anchor:.bottom)}}
     }
     HStack{
-     Button(follow ? "暂停滚动":"跟随滚动"){follow.toggle()}
+     Button(follow ? tr("暂停滚动","Pause scrolling"):tr("跟随滚动","Follow output")){follow.toggle();if follow {jump+=1}}
      Spacer()
-     Button("复制命令"){copyText(e.cmd)}
-     Button("复制输出"){copyText(e.output)}
+     Button(tr("复制命令","Copy command")){copyText(e.cmd)}
+     Button(tr("复制输出","Copy output")){copyText(e.output)}
     }.font(.caption)
    }else{
-    Text(place.remote ? (["done","failed","stopped","closed"].contains(agent.state) ? "没有可读取的终端记录。":"等待转发。已开始的命令可能只有结束后的记录。"):"实时输出需项目已信任 Hook。未转发时显示可读取的会话记录。").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+    Text(place.remote ? (["done","failed","stopped","closed"].contains(agent.state) ? tr("没有可读取的终端记录。","No terminal history available."):tr("等待转发。已开始的命令可能只有结束后的记录。","Waiting for the relay. Commands already running may only appear after completion.")):tr("实时输出需项目已信任 Hook。未转发时显示可读取的会话记录。","Live output requires a trusted project hook. Otherwise, Perch shows available session history.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
    }
   }.onAppear{sample()}
+   .onChange(of:commands.map(\.id)){_,_ in focus.reconcile(commands)}
    .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()){_ in sample()}
  }
 }
@@ -208,20 +214,20 @@ struct AgentList:View{
      HStack{
       Text([a.role,a.model].filter{!$0.isEmpty}.joined(separator:" · ")).lineLimit(1)
       Spacer()
-      if a.updated>0 {Text(Date(timeIntervalSince1970:Double(a.updated)),style:.relative);Text("前")}
+      if a.updated>0 {Text(Date(timeIntervalSince1970:Double(a.updated)),style:.relative);Text(tr("前","ago"))}
      }.font(.caption).foregroundStyle(.secondary)
     }.contentShape(Rectangle())
    }.buttonStyle(.plain)
    if open {
     Divider()
     HStack{
-     Text("父会话 "+String(a.parent.suffix(8))).lineLimit(1)
+     Text(tr("父会话 ","Parent ")+String(a.parent.suffix(8))).lineLimit(1)
      Spacer()
-     Button("复制 ID"){copyText(a.id)}
+     Button(tr("复制 ID","Copy ID")){copyText(a.id)}
     }.font(.caption).foregroundStyle(.secondary)
     ChildTerminal(agent:a,place:place,stream:streams.sources[a.id] ?? idle).id(a.id)
     Divider()
-    if a.events.isEmpty {Text("暂无可读取的活动记录").foregroundStyle(.secondary)}
+    if a.events.isEmpty {Text(tr("暂无可读取的活动记录","No activity available")).foregroundStyle(.secondary)}
     ForEach(a.events.indices,id:\.self){i in
      let event=a.events[i]
      HStack(alignment:.top){
@@ -236,40 +242,40 @@ struct AgentList:View{
   VStack(spacing:10){
    HStack{
     Image(systemName:"person.2.fill").foregroundStyle(blue)
-    Text("子 Agent").fontWeight(.semibold)
+    Text(tr("子 Agent","Subagents")).fontWeight(.semibold)
     Spacer()
     Text(place.host+" · "+String(thread.suffix(8))).foregroundStyle(.secondary).help(thread)
-    Button{refresh()}label:{Image(systemName:"arrow.clockwise")}.disabled(busy).help("刷新子会话")
+    Button{refresh()}label:{Image(systemName:"arrow.clockwise")}.disabled(busy).help(tr("刷新子会话","Refresh subagents"))
    }
    Divider()
-   if !failure.isEmpty {Text((rows.isEmpty ? "":"上次快照 · ")+failure).foregroundStyle(.orange).lineLimit(2).help(failure)}
+   if !failure.isEmpty {Text((rows.isEmpty ? "":tr("上次快照 · ","Last snapshot · "))+failure).foregroundStyle(.orange).lineLimit(2).help(failure)}
    if !failure.isEmpty && rows.isEmpty {Spacer()}
    else if rows.isEmpty {
     Spacer()
-    if last==nil {ProgressView("读取子会话…")}
+    if last==nil {ProgressView(tr("读取子会话…","Loading subagents…"))}
     else {
      Image(systemName:"person.2").font(.title).foregroundStyle(.secondary)
-     Text("当前会话没有记录到子 Agent")
-     Text("创建后会自动显示").foregroundStyle(.secondary)
+     Text(tr("当前会话没有记录到子 Agent","No subagents recorded for this chat"))
+     Text(tr("创建后会自动显示","New subagents appear automatically")).foregroundStyle(.secondary)
     }
     Spacer()
    }else{
     HStack{
-     Text("共 \(rows.count) 个");Spacer()
-     Text("执行中 \(rows.filter{$0.state=="active"}.count)").foregroundStyle(blue)
-     Text("已完成 \(rows.filter{$0.state=="done"}.count)").foregroundStyle(.secondary)
+     Text(tr("共 \(rows.count) 个","\(rows.count) total"));Spacer()
+     Text(tr("执行中 \(rows.filter{$0.state=="active"}.count)","\(rows.filter{$0.state=="active"}.count) running")).foregroundStyle(blue)
+     Text(tr("已完成 \(rows.filter{$0.state=="done"}.count)","\(rows.filter{$0.state=="done"}.count) done")).foregroundStyle(.secondary)
     }
     ScrollView{
      LazyVStack(spacing:7){
       ForEach(rows){item in card(item)}
-      if truncated {Text("已达到显示上限（64 个或 12 层）").foregroundStyle(.secondary)}
+      if truncated {Text(tr("已达到显示上限（64 个或 12 层）","Display limit reached (64 agents or 12 levels)")).foregroundStyle(.secondary)}
      }
     }
    }
-   if let time=last {HStack{Text(failure.isEmpty ? "最近同步":"上次成功同步");Spacer();Text(time.formatted(date:.omitted,time:.standard)).monospacedDigit()}.font(.caption).foregroundStyle(.secondary)}
+   if let time=last {HStack{Text(failure.isEmpty ? tr("最近同步","Last sync"):tr("上次成功同步","Last successful sync"));Spacer();Text(time.formatted(date:.omitted,time:.standard)).monospacedDigit()}.font(.caption).foregroundStyle(.secondary)}
   }.padding(10).onAppear{monitoring=true;streams.resume();refresh()}.onDisappear{monitoring=false;streams.stop()}
    .onReceive(Timer.publish(every:place.remote ? 2:1,on:.main,in:.common).autoconnect()){_ in
-    if m.panel.isVisible {
+    if m.panel?.isVisible == true {
      if !monitoring {monitoring=true;streams.resume()}
      refresh()
     }else if monitoring {monitoring=false;streams.stop()}

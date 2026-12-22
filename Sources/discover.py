@@ -1,4 +1,5 @@
 """Read only the selected project directory and Git origin metadata."""
+_en = globals().get('perchEnglish', False)
 import base64, json, os, re, subprocess, sys
 from urllib.parse import urlsplit, unquote, quote
 
@@ -11,6 +12,7 @@ def web(remote):
         u=urlsplit(remote)
         host=u.hostname
         if u.scheme not in ('http','https','ssh','git') or not host or not re.fullmatch('[a-zA-Z0-9.-]+',host):return ''
+        if u.scheme=='ssh' and host=='ssh.github.com':host='github.com'
         if u.scheme in ('http','https') and u.port:host+=':'+str(u.port)
         path=unquote(u.path).strip('/')
         if path.endswith('.git'):path=path[:-4]
@@ -27,24 +29,43 @@ def discover(path,details,scope):
     if not os.path.isabs(path) or not os.path.isdir(path): raise ValueError('directory unavailable')
     root=os.path.realpath(path)
     if root!=path or scope=="/" or os.path.commonpath([root,scope])!=scope:raise ValueError("invalid workspace")
-    dirs=[root]+sorted(i.path for i in os.scandir(root) if i.is_dir(follow_symlinks=False) and not i.name.startswith('.'))
-    if os.path.exists(os.path.join(root,'.git')):
-        dirs=[root]
-    elif root.startswith(scope+'/'):
-        parent=os.path.dirname(root)
-        while parent==scope or parent.startswith(scope+'/'):
-            if os.path.exists(os.path.join(parent,'.git')):
-                dirs=[parent]
-                break
-            parent=os.path.dirname(parent)
+    def repo(folder):
+        marker=os.path.join(folder,'.git')
+        return not os.path.islink(marker) and (os.path.isfile(marker) or os.path.isdir(marker))
+    def children(folder):
+        skip={'node_modules','vendor','target','DerivedData','build','dist','__pycache__','Pods'}
+        try:
+            with os.scandir(folder) as entries:
+                return sorted(i.path for i in entries if not i.name.startswith('.') and i.name not in skip
+                              and not i.name.endswith('.app') and i.is_dir(follow_symlinks=False))
+        except OSError:return []
+    dirs=[]
+    current=root
+    while os.path.commonpath([current,scope])==scope:
+        if repo(current):
+            dirs=[current]
+            break
+        if current==scope:break
+        current=os.path.dirname(current)
+    if not dirs:
+        parents=[]
+        for folder in children(root):
+            if repo(folder):dirs.append(folder)
+            elif len(parents)<128:parents.append(folder)
+            if len(dirs)==40:break
+        for parent in parents:
+            if len(dirs)>=40:break
+            for child in children(parent):
+                if repo(child):dirs.append(child)
+                if len(dirs)>=40:break
     results=[]
     for d in dirs:
-        if not os.path.exists(os.path.join(d,'.git')):continue
+        if not repo(d) or os.path.realpath(d)!=d:continue
         item=dict(path=d,web=web(git(d,'config','--get','remote.origin.url')),branch='',changes=[])
         if details:
             item['branch']=git(d,'symbolic-ref','--short','HEAD') or git(d,'rev-parse','--short','HEAD')
             p=subprocess.run(['/usr/bin/git','--no-optional-locks','-C',d,'-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','core.quotePath=false','status','--porcelain=v1','--no-renames','--ignore-submodules=all','-unormal'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6)
-            item['changes']=p.stdout.decode('utf-8','replace').splitlines()[:200] if p.returncode==0 else ['无法读取 Git 状态']
+            item['changes']=p.stdout.decode('utf-8','replace').splitlines()[:200] if p.returncode==0 else [('Could not read Git status' if _en else '无法读取 Git 状态')]
         results.append(item)
         if len(results)>=40:break
     return results

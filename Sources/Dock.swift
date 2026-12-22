@@ -119,11 +119,11 @@ extension Model:NSMenuDelegate {
   panel=p;p.isReleasedWhenClosed=false;p.hidesOnDeactivate=false;p.level = .normal
   p.isMovable=true;p.isMovableByWindowBackground=false;p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true
   p.collectionBehavior=[.moveToActiveSpace,.fullScreenAuxiliary,.ignoresCycle]
-  let host=NSHostingView(rootView:Sidebar().environmentObject(self))
+  let host=NSHostingView(rootView:Sidebar().environmentObject(self).environment(\.locale,InterfaceLanguage.locale))
   host.sizingOptions=[];p.contentView=host
   let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
   tray=item;item.button?.image=perchMenuIcon()
-  item.button?.toolTip="Perch"
+  quota.start(item)
   let menu=NSMenu();menu.delegate=self;item.menu=menu
   var type=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
   InstallEventHandler(GetApplicationEventTarget(),toggleHotkey,1,&type,nil,nil)
@@ -141,7 +141,7 @@ extension Model:NSMenuDelegate {
    self.counter &+= 1
   }
   position()
-  if !p.isVisible && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {status="等待 Codex"}
+  if !p.isVisible && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {status=tr("等待 Codex","Waiting for Codex")}
  }
  func appearance(){
   panel.appearance=theme==0 ? nil : NSAppearance(named:theme==1 ? .aqua:.darkAqua)
@@ -149,27 +149,54 @@ extension Model:NSMenuDelegate {
  }
  func menuNeedsUpdate(_ menu:NSMenu){
   menu.removeAllItems()
+  quota.append(to:menu)
+  var destination=menu
+  func submenu(_ title:String)->NSMenu {
+   let child=NSMenu(title:title)
+   menu.addItem(withTitle:title,action:nil,keyEquivalent:"").submenu=child
+   return child
+  }
   func add(_ label:String,_ tag:Int,_ checked:Bool=false){
    let i=NSMenuItem(title:label,action:#selector(option(_:)),keyEquivalent:"")
-   i.target=self;i.tag=tag;i.state=checked ? .on:.off;menu.addItem(i)
+   i.target=self;i.tag=tag;i.state=checked ? .on:.off;destination.addItem(i)
   }
   menu.addItem(withTitle:"Perch · "+status,action:nil,keyEquivalent:"")
-  add((hidden || !panel.isVisible ? "显示":"隐藏")+(hotOK ? "     ⌥⌘B":""),1)
-  add("独立浮窗",2,free);add("固定到左侧",3,left);add("自动跟随 Codex 对话",4,autoProject)
-  add("切换应用时保留在后台",13,keepVisible)
-  add("开发机设置…",14)
-  add("SSH 开发机与 GitLab…",9)
-  add("改善窗口跟随（可选辅助功能）…",5)
+  add((hidden || !panel.isVisible ? tr("显示","Show"):tr("隐藏","Hide"))+(hotOK ? "     ⌥⌘B":""),1)
+  add(tr("自动跟随 Codex 对话","Follow active Codex chat"),4,autoProject)
+  add(tr("添加项目…","Add project…"),7)
+  add(tr("SSH 开发机与 GitHub / GitLab…","SSH & GitHub / GitLab…"),9)
   menu.addItem(.separator())
-  for (i,t) in ["跟随系统","浅色","深色"].enumerated(){add(t,10+i,theme==i)}
-  for w in [260,300,360,420]{add("宽度  \(w) pt",w,sideWidth==w)}
+  destination=submenu(tr("窗口与外观","Window & appearance"))
+  add(tr("独立浮窗","Floating window"),2,free)
+  add(tr("固定到左侧","Dock on left"),3,left)
+  add(tr("切换应用时保留在后台","Keep visible in background"),13,keepVisible)
+  destination.addItem(.separator())
+  for (i,t) in [tr("跟随系统","System default"),tr("浅色","Light"),tr("深色","Dark")].enumerated(){add(t,10+i,theme==i)}
+  destination.addItem(.separator())
+  for w in [260,300,360,420]{add(tr("宽度  \(w) pt","Width  \(w) pt"),w,sideWidth==w)}
+  destination=submenu(tr("设置","Settings"))
+  quota.addSettings(to:destination)
+  destination.addItem(.separator())
+  add(tr("开发机设置…","Remote settings…"),14)
+  add(tr("改善窗口跟随（可选辅助功能）…","Improve window tracking (Accessibility)…"),5)
+  add(tr("登录时启动","Launch at login"),6,SMAppService.mainApp.status == .enabled)
+  destination=submenu(tr("语言","Language"))
+  let preferred=UserDefaults.standard.string(forKey:InterfaceLanguage.key) ?? "system"
+  for (index,name) in [tr("跟随系统","System default"),tr("简体中文","Simplified Chinese"),tr("英文","English")].enumerated(){
+   add(name,20+index,preferred==InterfaceLanguage.choices[index])
+  }
+  destination.addItem(.separator())
+  destination.addItem(withTitle:tr("重启 Perch 后生效","Applies after restarting Perch"),action:nil,keyEquivalent:"")
+  destination=menu
   menu.addItem(.separator())
-  add("登录时启动",6,SMAppService.mainApp.status == .enabled)
-  add("添加项目…",7);add("退出 Perch",8)
+  add(tr("退出 Perch","Quit Perch"),8)
  }
  @objc func option(_ i:NSMenuItem){
   let ud=UserDefaults.standard
   switch i.tag {
+  case 20...22:
+   ud.set(InterfaceLanguage.choices[i.tag-20],forKey:InterfaceLanguage.key)
+   return
   case 1:toggle();return
   case 2:free.toggle();hidden=false;if free {panel.center()}
   case 3:left.toggle();ud.set(left,forKey:"dockOnLeft")
@@ -184,7 +211,7 @@ extension Model:NSMenuDelegate {
    do{
     let service=SMAppService.mainApp
     if service.status == .enabled {try service.unregister()}else{try service.register();if service.status == .requiresApproval {SMAppService.openSystemSettingsLoginItems()}}
-   }catch{_=askLocal("无法修改登录项",error.localizedDescription)}
+   }catch{_=askLocal(tr("无法修改登录项","Could not change login item"),error.localizedDescription)}
   case 7:add()
   case 8:NSApp.terminate(nil)
   case 9:if !panel.isVisible {toggle()};manualHost(true)
@@ -200,7 +227,7 @@ extension Model:NSMenuDelegate {
  func compact(){rail=true;position()}
  func show(_ index:Int){
   extra=0;rail=false;page=index
-  if index==0 || index==1 {files=index==0}
+  if index==0 || index==1 {files=index==0;refresh()}
   position()
  }
  func bindWindow(_ pid:pid_t)->CGRect?{
@@ -245,18 +272,18 @@ extension Model:NSMenuDelegate {
   let returning=focused && !lastFocused
   lastFocused=focused
   if free {
-   status="独立浮窗"
+   status=tr("独立浮窗","Floating window")
    if p.frame.width != width {p.setFrame(CGRect(origin:p.frame.origin,size:CGSize(width:width,height:p.frame.height)),display:true)}
    if returning && NSApp.modalWindow==nil {p.orderFrontRegardless()}
    else if !p.isVisible {p.orderFront(nil)}
    return
   }
   guard let app=codex else{
-   if p.isVisible {p.orderOut(nil)};status="等待 Codex";return
+   if p.isVisible {p.orderOut(nil)};status=tr("等待 Codex","Waiting for Codex");return
   }
   switch BackgroundMode.resolve(front:focused,pinned:keepVisible,visible:p.isVisible,initial:initialPlacement) {
-  case .hide:if p.isVisible {p.orderOut(nil)};status="等待 Codex";return
-  case .hold:status="保持显示";return
+  case .hide:if p.isVisible {p.orderOut(nil)};status=tr("等待 Codex","Waiting for Codex");return
+  case .hold:status=tr("保持显示","Keep visible");return
   case .wait:return
   case .track:break
   }
@@ -270,14 +297,14 @@ extension Model:NSMenuDelegate {
   }
   guard let r=rect,r.height>200,r.width>260 else{
    if missingSince==nil {missingSince=Date()}
-   if let since=missingSince,Date().timeIntervalSince(since)>0.35 {p.orderOut(nil);status="未找到主窗口"}
+   if let since=missingSince,Date().timeIntervalSince(since)>0.35 {p.orderOut(nil);status=tr("未找到主窗口","Main window not found")}
    return
   }
   missingSince=nil
   let t=Anchor.convert(r,top)
   func area(_ s:NSScreen)->CGFloat {let x=t.intersection(s.frame);return x.isNull ? 0:x.width*x.height}
   guard let screen=NSScreen.screens.max(by:{area($0)<area($1)}),area(screen)>0 else{p.orderOut(nil);return}
-  status=target==nil ? "基础吸附":"窗口跟随"
+  status=target==nil ? tr("基础吸附","Basic docking"):tr("窗口跟随","Tracking window")
   let bounds=screen.visibleFrame
   let tight=(left ? t.minX-bounds.minX : bounds.maxX-t.maxX)<CGFloat(max(300,sideWidth)+4)
   if tight && initialPlacement && page != 2 && !p.isKeyWindow {rail=true}

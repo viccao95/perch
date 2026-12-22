@@ -20,7 +20,7 @@ extension Model {
  }
  func close(_ u:URL) {
   stash()
-  if buffers[u]?.dirty==true && !askLocal("放弃未保存的修改？",u.path,"放弃修改"){return}
+  if buffers[u]?.dirty==true && !askLocal(tr("放弃未保存的修改？","Discard unsaved changes?"),u.path,tr("放弃修改","Discard changes")){return}
   let idx=tabs.firstIndex(of:u) ?? 0
   tabs.removeAll{$0==u};buffers[u]=nil;views[u]=nil
   if file==u {
@@ -31,10 +31,10 @@ extension Model {
  func changed(_ u:URL)->Bool {u==file ? dirty:buffers[u]?.dirty==true}
  func setup(_ install:Bool){
   guard let r=active else{return}
-  let explain=install ? "将修改项目的 .codex/hooks.json。审核信任后，非交互式命令会通过本机 Python 转发，转发时会返回 allow，可能跳过审批提示，并改变 Shell 环境和输出缓冲。命令与输出可能含敏感信息，运行期间暂存在用户私有临时目录。仅对可信项目启用。":"从项目配置移除此应用的转发 Hook，保留其他配置。"
-  guard askLocal(install ? "启用实时追踪？":"移除实时追踪？",r.path+"\n\n"+explain,install ? "写入项目配置":"移除") else{return}
-  do {try configure(r,install);_=askLocal("项目配置已更新",install ? "请在该项目的 Codex 中审核并信任此 Hook（CLI 可用 /hooks），重新打开会话。运行有持续输出的命令，出现 LIVE 即表示已连接。":"请重新打开项目会话。")}
-  catch {_=askLocal("配置未完成",error.localizedDescription)}
+  let explain=install ? tr("将修改项目的 .codex/hooks.json。审核信任后，非交互式命令会通过本机 Python 转发，转发时会返回 allow，可能跳过审批提示，并改变 Shell 环境和输出缓冲。命令与输出可能含敏感信息，运行期间暂存在用户私有临时目录。仅对可信项目启用。","This modifies the project’s .codex/hooks.json. Once trusted, the hook forwards noninteractive commands through local Python and returns allow. This may skip approval prompts and change the shell environment and output buffering. Commands and output may contain sensitive data and are temporarily stored in a private user directory. Only enable this for trusted projects."):tr("从项目配置移除此应用的转发 Hook，保留其他配置。","Remove Perch’s relay hook from this project and keep other settings.")
+  guard askLocal(install ? tr("启用实时追踪？","Enable live tracking?"):tr("移除实时追踪？","Remove live tracking?"),r.path+"\n\n"+explain,install ? tr("写入项目配置","Update project settings"):tr("移除","Remove")) else{return}
+  do {try configure(r,install);_=askLocal(tr("项目配置已更新","Project settings updated"),install ? tr("请在该项目的 Codex 中审核并信任此 Hook（CLI 可用 /hooks），重新打开会话。运行有持续输出的命令，出现 LIVE 即表示已连接。","Review and trust the hook in Codex for this project (use /hooks in the CLI), then reopen the session. Run a command with continuous output and look for LIVE."):tr("请重新打开项目会话。","Reopen the project session."))}
+  catch {_=askLocal(tr("配置未完成","Setup incomplete"),error.localizedDescription)}
  }
 }
 struct Glyph:View {

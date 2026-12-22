@@ -1,18 +1,19 @@
 import os, subprocess, re, shutil, json, pathlib
+_en = globals().get('perchEnglish', False)
 os.environ["PATH"]="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin"
 for key in ("DOCKER_CONTEXT","DOCKER_HOST","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH"):
     os.environ.pop(key,None)
 docker=shutil.which("docker")
 def call(args,cwd=None,timeout=14):
-    if not docker: raise ValueError("找不到 Docker CLI，请安装 Docker 并启动引擎")
+    if not docker: raise ValueError(('Docker CLI not found. Install Docker and start the engine.' if _en else "找不到 Docker CLI，请安装 Docker 并启动引擎"))
     r=subprocess.run([docker]+args,stdin=subprocess.DEVNULL,capture_output=True,cwd=cwd,timeout=timeout)
-    if r.returncode: raise ValueError(r.stderr.decode(errors="replace").strip()[:500] or "Docker 执行失败")
+    if r.returncode: raise ValueError(r.stderr.decode(errors="replace").strip()[:500] or ('Docker command failed' if _en else "Docker 执行失败"))
     return r.stdout.decode(errors="replace")
 def rows(args,fields):
     template="["+",".join("{{json "+f+"}}" for f in fields)+"]"
     return [json.loads(s) for s in call(args+["--format",template]).splitlines() if s]
 def check(cond):
-    if not cond: raise ValueError("Docker 目标或项目配置已变更，请刷新并核对")
+    if not cond: raise ValueError(('Docker target or project changed. Refresh and review.' if _en else "Docker 目标或项目配置已变更，请刷新并核对"))
 def main():
     global host
     op=request["op"]
@@ -47,7 +48,7 @@ def main():
         cmd=op.removeprefix("docker-") if hasattr(str,"removeprefix") else op[7:]
         check(op=="docker-"+cmd and state==request["state"] and state in {"start":["exited","created"],"stop":["running"],"restart":["running"],"rm":["exited","created","dead"]}.get(cmd,[]))
         call(args+[cmd,ident],timeout=38)
-    return dict(message="操作完成")
+    return dict(message=('Done' if _en else "操作完成"))
 try: print(json.dumps(main()))
-except subprocess.TimeoutExpired: print(json.dumps(dict(error="Docker 响应超时，请刷新确认实际状态")))
+except subprocess.TimeoutExpired: print(json.dumps(dict(error=('Docker timed out. Refresh to verify the current state.' if _en else "Docker 响应超时，请刷新确认实际状态"))))
 except Exception as e: print(json.dumps(dict(error=str(e)[:500])))

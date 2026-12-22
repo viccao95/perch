@@ -10,6 +10,12 @@ struct RemoteNode:Codable,Identifiable {
  var id:String {name}
 }
 struct Packet:Decodable {
+ var turn:String?,step:String?,label:String?,start:Double?
+ var entry:Entry? {
+  guard let id,let cmd else{return nil}
+  let t=start.map{Date(timeIntervalSince1970:$0).formatted(date:.omitted,time:.standard)} ?? ""
+  return Entry(id:id,time:t,cmd:cmd,output:output ?? "",cwd:cwd ?? "",status:code.map(String.init) ?? "LIVE",elapsed:String(format:"%.1fs",elapsed ?? 0),trace:Trace(turn:turn ?? "",title:turn.map{tr("对话轮次 · ","Turn · ")+String($0.suffix(6))} ?? "",step:step ?? "",label:label ?? ""))
+ }
  var rows:[ThreadInfo]?,items:[RemoteNode]?,rev:String?,text:String?,error:String?
  var ready:Bool?,id:String?,cmd:String?,output:String?,elapsed:Double?,code:Int?,cwd:String?
 }
@@ -22,7 +28,7 @@ enum SSH32 {
   let p=Process()
   guard Workspace.current != nil, let url=Bundle.main.url(forResource:"bridge",withExtension:"py"),
         let script=try? Data(contentsOf:url) else{p.executableURL=URL(fileURLWithPath:"/usr/bin/false");return p}
-  let runner="/usr/bin/python3 -I -B -c 'import base64;exec(base64.b64decode(\""+script.base64EncodedString()+"\"))' "+Workspace.token+" "
+  let runner="/usr/bin/python3 -I -B -c 'import base64;perchEnglish="+InterfaceLanguage.python+";exec(base64.b64decode(\""+script.base64EncodedString()+"\"))' "+Workspace.token+" "
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
   p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,runner+op]
   p.standardError=FileHandle.nullDevice
@@ -38,9 +44,9 @@ enum SSH32 {
    try? input.fileHandleForWriting.write(contentsOf:data);try? input.fileHandleForWriting.close()
   }
   let result=output.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
-  guard let message=try? JSONDecoder().decode(Packet.self,from:result) else{throw Problem("SSH 请求失败，请检查 \(Workspace.hostName) 连接及转发脚本。")}
+  guard let message=try? JSONDecoder().decode(Packet.self,from:result) else{throw Problem(tr("SSH 请求失败，请检查 \(Workspace.hostName) 连接及转发脚本。","SSH request failed. Check the connection to \(Workspace.hostName) and the relay."))}
   if let error=message.error {throw Problem(error)}
-  guard p.terminationStatus==0 else{throw Problem("远程操作失败，请刷新确认磁盘内容。")}
+  guard p.terminationStatus==0 else{throw Problem(tr("远程操作失败，请刷新确认磁盘内容。","Remote operation failed. Refresh to verify the file on disk."))}
   return message
  }
 }
@@ -65,7 +71,7 @@ final class Developer:ObservableObject {
   park()
   if let v=drafts.removeValue(forKey:path){
    activate(path,v.text,v.base,v.rev)
-   hint="已恢复未保存的草稿"
+   hint=tr("已恢复未保存的草稿","Unsaved draft restored")
   }else{transfer("read",path)}
  }
  func activate(_ path:String,_ body:String,_ original:String,_ rev:String){
@@ -77,7 +83,7 @@ final class Developer:ObservableObject {
  func closeTab(_ path:String){
   guard !busy else{return}
   let modified=path==file ? dirty : drafts[path] != nil
-  guard !modified || askLocal("放弃远程文件草稿？",path,"放弃") else{return}
+  guard !modified || askLocal(tr("放弃远程文件草稿？","Discard remote draft?"),path,tr("放弃","Discard")) else{return}
   opened[workspace]?.removeAll{$0==path}
   if lastFile[workspace]==path {lastFile[workspace]=nil}
   if path==file {park()}
@@ -93,7 +99,7 @@ final class Developer:ObservableObject {
  @Published var sessions=[ThreadInfo]()
  @Published var chosen:ThreadInfo?
  @Published var rows=[Packet]()
- @Published var stream="未监听"
+ @Published var stream=tr("未监听","Not listening")
  @Published var nodes=[RemoteNode]()
  @Published var dir=""
  @Published var file=""
@@ -101,7 +107,7 @@ final class Developer:ObservableObject {
  @Published var base=""
  @Published var busy=false
  @Published var hint=""
- @Published var match="等待识别"
+ @Published var match=tr("等待识别","Waiting for a match")
  var indexedAt=Date.distantPast
  var indexCallbacks=[([ThreadInfo]?)->Void]()
  func cachedSession(_ id:String,at now:Date=Date())->ThreadInfo? {
@@ -126,7 +132,7 @@ final class Developer:ObservableObject {
   epoch+=1
   rows.removeAll{$0.code==nil}
   if let p=watch,p.isRunning {p.terminate()}
-  watch=nil;stream="监听已停止"
+  watch=nil;stream=tr("监听已停止","Stopped listening")
  }
  func disconnect(){stop();chosen=nil;rows=[]}
  func listen(_ info:ThreadInfo){
@@ -134,10 +140,10 @@ final class Developer:ObservableObject {
   if chosen?.id==info.id && watch?.isRunning==true {return}
   stop()
   if chosen?.id != info.id {rows=[]}
-  chosen=info;stream="正在连接…"
+  chosen=info;stream=tr("正在连接…","Connecting…")
   let ticket=epoch,p=SSH32.process("watch "+info.id),out=Pipe()
   p.standardInput=FileHandle.nullDevice;p.standardOutput=out;watch=p
-  do{try p.run()}catch{stream="SSH 启动失败";return}
+  do{try p.run()}catch{stream=tr("SSH 启动失败","Could not start SSH");return}
   DispatchQueue.global(qos:.userInitiated).async {
    var data=Data()
    while true {
@@ -149,14 +155,14 @@ final class Developer:ObservableObject {
      if let msg=try? JSONDecoder().decode(Packet.self,from:line){
       DispatchQueue.main.async {
        guard self.epoch==ticket else{return}
-       if msg.ready==true {self.stream="已监听 · 等待命令"}
+       if msg.ready==true {self.stream=tr("已监听 · 等待命令","Listening · Waiting for commands")}
        if let error=msg.error {self.stream=error}
        if let id=msg.id {
         if let idx=self.rows.firstIndex(where:{$0.id==id}){self.rows[idx]=msg}
         else {self.rows.insert(msg,at:0)}
         if self.rows.count>50 {self.rows.removeLast()}
         let n=self.rows.filter{$0.code==nil}.count
-        self.stream=n==0 ? "已监听 · 等待命令":"LIVE · \(n) 条执行中"
+        self.stream=n==0 ? tr("已监听 · 等待命令","Listening · Waiting for commands"):tr("LIVE · \(n) 条执行中","LIVE · \(n) running")
        }
       }
      }
@@ -167,8 +173,8 @@ final class Developer:ObservableObject {
    DispatchQueue.main.async {
     guard self.epoch==ticket else{return}
     self.watch=nil;self.rows.removeAll{$0.code==nil}
-    if !self.stream.contains("已有") {
-     self.stream="SSH 已断开，5 秒后重试"
+    if !self.stream.contains(tr("已有","already")) {
+     self.stream=tr("SSH 已断开，5 秒后重试","SSH disconnected, retry in 5s")
      DispatchQueue.main.asyncAfter(deadline:.now()+5){
       guard self.epoch==ticket,self.watch==nil else{return}
       self.listen(info)
@@ -193,11 +199,11 @@ final class Developer:ObservableObject {
   var args=["op":op,"path":path]
   let sent=text
   if op=="save" {
-   guard file==path,!path.isEmpty,dirty,askLocal("保存到 \(Workspace.hostName)？",(Workspace.path+"/")+file,"保存") else{return}
+   guard file==path,!path.isEmpty,dirty,askLocal(tr("保存到 \(Workspace.hostName)？","Save to \(Workspace.hostName)?"),(Workspace.path+"/")+file,tr("保存","Save")) else{return}
    args["text"]=sent;args["rev"]=revision
   }
   fileTicket+=1;let serial=fileTicket;guard !saving else{return}
-  saving=op=="save";busy=true;hint="连接 \(Workspace.hostName)…"
+  saving=op=="save";busy=true;hint=tr("连接 \(Workspace.hostName)…","Connecting to \(Workspace.hostName)…")
   let payload=args
   DispatchQueue.global(qos:.userInitiated).async {
    let answer=Result{try SSH32.request("files",payload)}
@@ -212,7 +218,7 @@ final class Developer:ObservableObject {
      if let rev=v.rev {
       self.revision=rev
       if let body=v.text {self.activate(path,body,body,rev)}
-      else {self.base=sent;self.hint="已保存到 \(Workspace.hostName)"}
+      else {self.base=sent;self.hint=tr("已保存到 \(Workspace.hostName)","Saved to \(Workspace.hostName)")}
      }
     }
    }
@@ -289,7 +295,7 @@ extension Model {
  func pollRoute(){
   guard autoProject else{return}
   guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty else{
-   if currentRoute != nil {routeEpoch+=1;dev.disconnect();currentRoute=nil;dev.match="等待 Codex"}
+   if currentRoute != nil {routeEpoch+=1;dev.disconnect();currentRoute=nil;dev.match=tr("等待 Codex","Waiting for Codex")}
    return
   }
   guard !checkingRoute,!dev.saving else{return}
@@ -313,14 +319,14 @@ extension Model {
      return
     }
     self.misses=0
-    if self.currentRoute != r || (self.nextRetry != nil && self.nextRetry! <= Date() && self.dev.match=="索引更新中") {self.applyRoute(r)}
+    if self.currentRoute != r || (self.nextRetry != nil && self.nextRetry! <= Date() && self.dev.match==tr("索引更新中","Updating index")) {self.applyRoute(r)}
    }
   }
  }
  func attachProject(_ f:ThreadInfo, section:Int){
   let base=Workspace.path
   let path=(f.cwd as NSString).standardizingPath
-  guard inside(path,base), !dev.saving else{dev.match="目录不可用";return}
+  guard inside(path,base), !dev.saving else{dev.match=tr("目录不可用","Directory unavailable");return}
   let relative=path==base ? "":String(path.dropFirst(base.count+1))
   dev.section=section
   if dev.workspace != relative || (dev.file.isEmpty && dev.nodes.isEmpty) {dev.follow(relative)}
@@ -341,26 +347,26 @@ extension Model {
   session=nil;live=[];feeds=[]
   func unavailable(){
    self.retries+=1
-   if self.retries<=3 {self.dev.match="索引更新中";self.nextRetry=Date().addingTimeInterval(Double(self.retries)*1.5)}
-   else{self.dev.match="未匹配 · 请手选"}
+   if self.retries<=3 {self.dev.match=tr("索引更新中","Updating index");self.nextRetry=Date().addingTimeInterval(Double(self.retries)*1.5)}
+   else{self.dev.match=tr("未匹配 · 请手选","No match · Select manually")}
   }
   switch r {
   case .unknown:
-   dev.match="待选择对话";return
+   dev.match=tr("待选择对话","Select a chat");return
   case .local(let id):
    automaticRemote=false
    guard let rows=localIndex(id),rows.count==1,let (cwd,log)=rows.first else{unavailable();return}
    let sameRoot=active==cwd && page != 4
-   active=cwd;session=log;dev.match="本机"
+   active=cwd;session=log;dev.match=tr("本机","Local")
    files=section != 2;page=section==2 ? 1:section==1 ? 0:3
    if !sameRoot {repos=[]};if extra==0 {refresh()};position()
   case .remote(let id):
-   dev.match="匹配中";automaticRemote=true
+   dev.match=tr("匹配中","Matching");automaticRemote=true
    if let f=dev.cachedSession(id){
     dev.match=Workspace.hostName;attachProject(f,section:section);return
    }
    dev.index{list in
-    guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject,self.dev.match=="匹配中" else{return}
+    guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject,self.dev.match==tr("匹配中","Matching") else{return}
     guard let f=list?.first(where:{$0.id.lowercased()==id}) else{unavailable();return}
     if self.dev.saving {self.currentRoute=nil;return}
     self.dev.match=Workspace.hostName;self.automaticRemote=true
@@ -373,66 +379,38 @@ extension Model {
 struct DevPane:View {
  @EnvironmentObject var m:Model
  @ObservedObject var d:Developer
- @State var selected:String?
  var body:some View{
   VStack(spacing:7){
    if d.section==1 || d.section==2 {Text(Workspace.path+(d.workspace.isEmpty ? "":"/"+d.workspace)).font(.caption).lineLimit(1).truncationMode(.middle).help(d.workspace).textSelection(.enabled)}
-   if d.match=="匹配中" || d.match=="索引更新中" {Spacer();ProgressView("正在切换项目…");Spacer()}else if d.section==0 {terminal}
+   if d.match==tr("匹配中","Matching") || d.match==tr("索引更新中","Updating index") {Spacer();ProgressView(tr("正在切换项目…","Switching projects…"));Spacer()}else if d.section==0 {terminal}
    else if d.section==1 {files}
    else {RemotePane(c:m.remote)}
   }.padding(.horizontal,8).padding(.top,7)
-  .onChange(of:d.chosen?.id){_,_ in selected=nil}
-  .onAppear{if d.sessions.isEmpty && d.match != "匹配中" {d.index{_ in}};m.position()}
+  .onAppear{if d.sessions.isEmpty && d.match != tr("匹配中","Matching") {d.index{_ in}};m.position()}
   .onChange(of:d.section){_,s in if s==1 && d.nodes.isEmpty && d.file.isEmpty {d.transfer("list",d.dir)};m.position()}
   .onChange(of:d.file){_,_ in m.position()}
  }
  var terminal:some View {
-  let entry=d.rows.first{$0.id==selected} ?? d.rows.first(where:{$0.code==nil}) ?? d.rows.first
+
   return VStack(alignment:.leading,spacing:8){
    HStack{
     Menu{
-     ForEach(d.sessions){s in Button(String(s.title.prefix(35))+" · "+String(s.id.suffix(6))){selected=nil;m.setAutomatic(false);d.match="手动选择";m.attachProject(s,section:0)}}
-    }label:{Text(d.chosen?.title ?? "选择开发机对话").lineLimit(1)}.menuStyle(.borderlessButton)
-    Button{d.index{_ in}}label:{Image(systemName:"arrow.clockwise")}.help("刷新远程会话")
+     ForEach(d.sessions){s in Button(String(s.title.prefix(35))+" · "+String(s.id.suffix(6))){m.setAutomatic(false);d.match=tr("手动选择","Manual");m.attachProject(s,section:0)}}
+    }label:{Text(d.chosen?.title ?? tr("选择开发机对话","Select remote chat")).lineLimit(1)}.menuStyle(.borderlessButton)
+    Button{d.index{_ in}}label:{Image(systemName:"arrow.clockwise")}.help(tr("刷新远程会话","Refresh remote sessions"))
    }
    if let s=d.chosen {
-    Text("会话 · "+String(s.id.suffix(6))).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+    Text(tr("会话 · ","Session · ")+String(s.id.suffix(6))).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
    }
    HStack{
     Text(d.stream).foregroundStyle(d.stream.hasPrefix("LIVE") ? Color.green:.secondary)
     Spacer()
-    if d.watch != nil || d.stream.contains("重试") {Button("停止"){d.stop()}}
-    else if let s=d.chosen {Button("重连"){d.listen(s)}}
+    if d.watch != nil || d.stream.contains(tr("重试","retry")) {Button(tr("停止","Stop")){d.stop()}}
+    else if let s=d.chosen {Button(tr("重连","Reconnect")){d.listen(s)}}
    }
    Divider()
-   if let e=entry {
-    ScrollView{
-     LazyVStack(spacing:2){
-      ForEach(d.rows,id:\.id){r in
-       Button{selected=r.id}label:{
-        HStack{Circle().fill(r.code==nil && d.watch != nil ? Color.green:Color.secondary).frame(width:6)
-         Text(verbatim:r.cmd ?? "").lineLimit(1);Spacer();Text(r.code.map{"exit \($0)"} ?? (d.watch==nil ? "中断":"LIVE"))
-        }.font(.system(size:11,design:.monospaced)).padding(6).background(Color.primary.opacity(e.id==r.id ? 0.08:0),in:RoundedRectangle(cornerRadius:6))
-       }
-      }
-     }
-    }.frame(maxHeight:144)
-    HStack{Text(String(format:"%.1fs",e.elapsed ?? 0));Spacer();Button("跟随"){selected=nil};Button("复制输出"){copyText(e.output ?? "")}}
-    ScrollViewReader{proxy in
-     ScrollView{
-      VStack(alignment:.leading,spacing:8){
-       Text(verbatim:"$ "+(e.cmd ?? "")).foregroundStyle(Color.accentColor)
-       Text(verbatim:e.output ?? "")
-       Color.clear.frame(height:1).id("end")
-      }.font(.system(size:11,design:.monospaced)).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(8)
-     }.background(Color(nsColor:.textBackgroundColor)).onChange(of:e.output){_,_ in if selected==nil {proxy.scrollTo("end",anchor:.bottom)}}
-    }
-   }else{
-    Spacer()
-    Text("在 \(Workspace.hostName) 的 Codex 中审核并信任 Perch Hook 后，运行新命令。这里只显示连接后转发的命令。").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-    Spacer()
-   }
-
+   CommandTimeline(records:d.rows.compactMap{$0.entry},local:false,empty:tr("选择开发机对话。信任远程 Hook 后，这里会显示连接后执行的命令。","Select a remote chat. Once you trust the remote hook, commands started after connecting appear here."))
+    .id(d.chosen?.id ?? "")
   }
  }
  var files:some View{
@@ -456,7 +434,7 @@ struct DevPane:View {
    if d.file.isEmpty{
     HStack{
      Button{d.transfer("list",d.dir.split(separator:"/").dropLast().joined(separator:"/"))}label:{Image(systemName:"arrow.up")}.disabled(d.dir.isEmpty)
-     Text(d.dir.isEmpty ? "工作区":d.dir).lineLimit(1).truncationMode(.head)
+     Text(d.dir.isEmpty ? tr("工作区","Workspace"):d.dir).lineLimit(1).truncationMode(.head)
      Spacer()
      Menu{FileMenu(place:Place(remote:true,path:Workspace.path),rel:d.dir,folder:true)}label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
      Button{d.transfer("list",d.dir)}label:{Image(systemName:"arrow.clockwise")}
@@ -478,7 +456,7 @@ struct DevPane:View {
      Button{d.back()}label:{Image(systemName:"chevron.left")}.disabled(d.busy)
      Text(d.file).lineLimit(1).truncationMode(.head).help(d.file)
      Spacer()
-     Button("保存到开发机"){d.transfer("save",d.file)}.buttonStyle(.borderedProminent).disabled(!d.dirty || d.busy)
+     Button(tr("保存到开发机","Save to remote")){d.transfer("save",d.file)}.buttonStyle(.borderedProminent).disabled(!d.dirty || d.busy)
     }
     RemoteEditor(text:$d.text,path:d.file,model:m).id(d.file)
    }

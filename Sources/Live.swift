@@ -26,7 +26,7 @@ func readLive(_ root:URL,_ filter:String?,exact:Bool=false)->[Entry]{
  }
  return found.sorted{$0.start>$1.start}.map{s in
   let date=Date(timeIntervalSince1970:s.start)
-  return Entry(id:"live-\(s.pid)",time:date.formatted(date:.omitted,time:.standard),cmd:s.cmd,output:s.output,cwd:s.cwd,status:"LIVE",elapsed:String(format:"%.1fs",-date.timeIntervalSinceNow))
+  return Entry(id:"live-\(s.pid)",time:date.formatted(date:.omitted,time:.standard),cmd:s.cmd,output:s.output,cwd:s.cwd,status:"LIVE",elapsed:String(format:"%.1fs",-date.timeIntervalSinceNow),started:s.start)
  }
 }
 func hookPath(_ root:URL)->URL {root.appendingPathComponent(".codex/hooks.json")}
@@ -44,7 +44,7 @@ func configure(_ root:URL,_ install:Bool)throws {
  }
  if install && pre.contains(where:{ row in
   (row["hooks"] as? [Obj] ?? []).contains{($0["command"] as? String ?? "").contains(".app/Contents/Resources/relay.py")}
- }) {throw NSError(domain:"Perch",code:3,userInfo:[NSLocalizedDescriptionKey:"已检测到其他转发器，请勿重复安装。"])}
+ }) {throw NSError(domain:"Perch",code:3,userInfo:[NSLocalizedDescriptionKey:tr("已检测到其他转发器，请勿重复安装。","Another relay is installed. Avoid installing a duplicate.")])}
  if install {pre.append(["matcher":"Bash","hooks":[["type":"command","command":command,"timeout":3]]])}
  hooks["PreToolUse"]=pre;base["hooks"]=hooks
  let data=try JSONSerialization.data(withJSONObject:base,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])

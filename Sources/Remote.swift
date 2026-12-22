@@ -23,19 +23,21 @@ func fetchRemote(_ profile:Profile)throws->[RemoteRepo]{
  p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
  let path=Data(profile.root.utf8).base64EncodedString()
  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","UpdateHostKeys=no","-o","ConnectTimeout=7","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",profile.host,"python3 -I -B - "+path+" details "+Data((profile.host==Workspace.hostName && inside(profile.root,Workspace.path) ? Workspace.path:profile.root).utf8).base64EncodedString()]
- let f=try FileHandle(forReadingFrom:url);defer{try? f.close()}
+ let f=Pipe()
+ let script=Data(("perchEnglish="+InterfaceLanguage.python+"\n").utf8) + (try Data(contentsOf:url))
  p.standardInput=f;p.standardOutput=out;p.standardError=FileHandle.nullDevice
  try p.run()
+ DispatchQueue.global().async {try? f.fileHandleForWriting.write(contentsOf:script);try? f.fileHandleForWriting.close()}
  DispatchQueue.global().asyncAfter(deadline:.now()+30){if p.isRunning {p.terminate()}}
  let data=out.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
- if p.terminationStatus != 0 {throw NSError(domain:"SSH",code:Int(p.terminationStatus),userInfo:[NSLocalizedDescriptionKey:p.terminationStatus==255 ? "SSH 连接失败，请核对 VPN、主机信任与密钥。":"远程目录不可用或 Git 检查超时。"])}
+ if p.terminationStatus != 0 {throw NSError(domain:"SSH",code:Int(p.terminationStatus),userInfo:[NSLocalizedDescriptionKey:p.terminationStatus==255 ? tr("SSH 连接失败，请核对 VPN、主机信任与密钥。","SSH connection failed. Check VPN, host trust and keys."):tr("远程目录不可用或 Git 检查超时。","Remote folder unavailable or Git timed out.")])}
  return try JSONDecoder().decode([RemoteRepo].self,from:data)
 }
 final class Connection:ObservableObject {
  @Published var host:String
  @Published var root:String=""
  @Published var repos=[RemoteRepo]()
- @Published var note="尚未连接"
+ @Published var note=tr("尚未连接","Disconnected")
  @Published var running=false
  @Published var observed=""
  var generation=0
@@ -45,7 +47,7 @@ final class Connection:ObservableObject {
   root=Workspace.path
  }
  func reset(){
-  generation+=1;running=false;repos=[];note="尚未连接";loaded=nil
+  generation+=1;running=false;repos=[];note=tr("尚未连接","Disconnected");loaded=nil
  }
  func follow(_ path:String){
   if host==Workspace.hostName,root==path,loaded != nil || running {return}
@@ -54,7 +56,7 @@ final class Connection:ObservableObject {
  func query(quiet:Bool=false){
   let p=Profile(host:host,root:root,title:observed)
   if quiet {guard !running else{return};generation+=1}else{reset()};let id=generation
-  running=true;if !quiet {note="正在读取远程仓库…"}
+  running=true;if !quiet {note=tr("正在读取远程仓库…","Loading remote repositories…")}
   DispatchQueue.global(qos:.utility).async {
    let result=Result{try fetchRemote(p)}
    DispatchQueue.main.async {
@@ -63,7 +65,7 @@ final class Connection:ObservableObject {
     switch result {
     case .success(let rows):
      self.loaded=p;self.repos=rows
-     self.note=rows.isEmpty ? "此目录和直属子目录没有仓库":"已读取 \(rows.count) 个仓库 · "+Date().formatted(date:.omitted,time:.standard)
+     self.note=rows.isEmpty ? tr("未在当前目录及两层子目录中发现仓库","No repositories found within two levels"):tr("已读取 \(rows.count) 个仓库 · ","Loaded \(rows.count) repositories · ")+Date().formatted(date:.omitted,time:.standard)
     case .failure(let error):self.note=error.localizedDescription
     }
    }
@@ -76,10 +78,10 @@ struct RemotePane:View {
  var body:some View {
   ScrollView{
    VStack(alignment:.leading,spacing:12){
-    HStack{Label("SSH 开发机",systemImage:"server.rack").fontWeight(.semibold);Spacer();Text(c.host==Workspace.hostName ? "Git":"只读").foregroundStyle(.secondary)}
+    HStack{Label(tr("SSH 开发机","SSH host"),systemImage:"server.rack").fontWeight(.semibold);Spacer();Text(c.host==Workspace.hostName ? "Git":tr("只读","Read only")).foregroundStyle(.secondary)}
     Text(c.host+" · "+c.root).font(.caption).textSelection(.enabled)
-    Button("开发机设置…"){editWorkspace()}
-    Button{c.query()}label:{Label("刷新 Git",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(c.running || c.host.isEmpty || !c.root.hasPrefix("/"))
+    Button(tr("开发机设置…","Remote settings…")){editWorkspace()}
+    Button{c.query()}label:{Label(tr("刷新 Git","Refresh Git"),systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(c.running || c.host.isEmpty || !c.root.hasPrefix("/"))
     Text(c.note).foregroundStyle(.secondary).textSelection(.enabled)
     Divider()
     ForEach(c.repos){r in RemoteRow(repo:r,editable:c.host==Workspace.hostName && inside(r.path,Workspace.path))}
@@ -95,12 +97,9 @@ struct RemoteRow:View {
  var body:some View{
   VStack(alignment:.leading,spacing:7){
    Divider()
-   if editable {GitPanel(place:Place(remote:true,path:repo.path))}else{Button{expanded.toggle()}label:{HStack{Image(systemName:expanded ? "chevron.down":"chevron.right");Text(repo.name).fontWeight(.semibold);Spacer();Text(repo.changes.count==200 ? "200+":"\(repo.changes.count)")}}
+   if editable {GitPanel(place:Place(remote:true,path:repo.path),site:RepositorySite(repo.web))}else{Button{expanded.toggle()}label:{HStack{Image(systemName:expanded ? "chevron.down":"chevron.right");Text(repo.name).fontWeight(.semibold);Spacer();Text(repo.changes.count==200 ? "200+":"\(repo.changes.count)")}}
    Label(repo.branch,systemImage:"arrow.triangle.branch").foregroundStyle(.secondary)}
-   if let u=URL(string:repo.web),let h=u.host,["https","http"].contains(u.scheme ?? ""),u.user==nil,u.password==nil {
-    Text(h).font(.caption).foregroundStyle(.secondary)
-    HStack{Link("仓库",destination:u);Link("合并请求",destination:u.appendingPathComponent("-/merge_requests"));Link("流水线",destination:u.appendingPathComponent("-/pipelines"))}.foregroundStyle(Color.accentColor)
-   }
+   if !editable,let site=RepositorySite(repo.web) {RepositoryLinks(site:site,branch:repo.branch)}
    if !editable && expanded {
     Text(repo.path).textSelection(.enabled).font(.caption)
     ForEach(Array(repo.changes.enumerated()),id:\.offset){_,s in Text(verbatim:s).font(.system(size:11,design:.monospaced)).textSelection(.enabled)}
@@ -109,3 +108,24 @@ struct RemoteRow:View {
  }
 }
 
+
+struct RepositoryLinks:View {
+ let site:RepositorySite
+ let branch:String
+ var body:some View {
+  HStack(spacing:9){
+   Link(site.github ? "GitHub":"GitLab",destination:site.base)
+    .fontWeight(.medium).help(site.base.absoluteString)
+   Link(site.github ? "PR":"MR",destination:site.reviews)
+    .help(site.github ? tr("拉取请求","Pull requests"):tr("合并请求","Merge requests"))
+   Link(site.github ? "Actions":tr("流水线","Pipelines"),destination:site.runs)
+   Spacer(minLength:0)
+   Menu{
+    Link(tr("仓库","Repository"),destination:site.base)
+    if let url=site.branch(branch){Link(tr("当前分支","Current branch")+" · "+branch,destination:url)}
+    Link(tr("问题","Issues"),destination:site.issues)
+   }label:{Image(systemName:"arrow.up.right.square")}
+    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(site.host)
+  }.font(.caption).foregroundStyle(Color.accentColor).lineLimit(1)
+ }
+}

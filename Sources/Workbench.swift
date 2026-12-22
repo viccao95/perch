@@ -10,12 +10,12 @@ struct Answer:Decodable {
  var error:String?,message:String?,hits:[Hit]?,branches:[String]?,changes:[Change]?,branch:String?,revision:String?,truncated:Bool?,hunks:Int?
 }
 func action(_ place:Place,_ args:[String:String])throws->Answer{
- guard let url=Bundle.main.url(forResource:args["op"]=="agents" ? "agents":args["op"]?.hasPrefix("docker-")==true ? "containers":"actions",withExtension:"py") else{throw Problem("组件缺失")}
- if place.remote && Workspace.current==nil {throw Problem("请先配置开发机")}
+ guard let url=Bundle.main.url(forResource:args["op"]=="agents" ? "agents":args["op"]?.hasPrefix("docker-")==true ? "containers":"actions",withExtension:"py") else{throw Problem(tr("组件缺失","Missing component"))}
+ if place.remote && Workspace.current==nil {throw Problem(tr("请先配置开发机","Configure a remote host first"))}
  var data=args;data["root"]=place.path
  if place.remote {data["workspace"]=Workspace.path}
  let input=try JSONEncoder().encode(data).base64EncodedString()
- var script=Data(("import json,base64\nrequest=json.loads(base64.b64decode('"+input+"'))\nremoteMode="+(place.remote ? "True":"False")+"\n").utf8)
+ var script=Data(("import json,base64\nperchEnglish="+InterfaceLanguage.python+"\nrequest=json.loads(base64.b64decode('"+input+"'))\nremoteMode="+(place.remote ? "True":"False")+"\n").utf8)
  script.append(try Data(contentsOf:url))
  let p=Process(),writer=Pipe(),reader=Pipe()
  if place.remote {
@@ -28,7 +28,7 @@ func action(_ place:Place,_ args:[String:String])throws->Answer{
  DispatchQueue.global().async{try? writer.fileHandleForWriting.write(contentsOf:payload);try? writer.fileHandleForWriting.close()}
  DispatchQueue.global().asyncAfter(deadline:.now()+50){if p.isRunning {p.terminate()}}
  let raw=reader.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
- guard let value=try? JSONDecoder().decode(Answer.self,from:raw) else{throw Problem("操作未完成，请核对连接和实际文件状态")}
+ guard let value=try? JSONDecoder().decode(Answer.self,from:raw) else{throw Problem(tr("操作未完成，请核对连接和实际文件状态","Operation incomplete. Check the connection and file state."))}
  if let e=value.error{throw Problem(e)}
  return value
 }
@@ -40,7 +40,7 @@ func runAction(_ place:Place,_ args:[String:String],_ done:@escaping (Result<Ans
 }
 func promptText(_ title:String,_ desc:String,_ initial:String="")->String?{
  let a=NSAlert(),field=NSTextField(frame:NSRect(x:0,y:0,width:285,height:25))
- field.stringValue=initial;a.messageText=title;a.informativeText=desc;a.accessoryView=field;a.addButton(withTitle:"确定");a.addButton(withTitle:"取消");a.window.initialFirstResponder=field
+ field.stringValue=initial;a.messageText=title;a.informativeText=desc;a.accessoryView=field;a.addButton(withTitle:tr("确定","OK"));a.addButton(withTitle:tr("取消","Cancel"));a.window.initialFirstResponder=field
  return a.runModal() == .alertFirstButtonReturn ? field.stringValue:nil
 }
 extension Model {
@@ -69,12 +69,12 @@ extension Model {
   if op=="rename" {
    let url=URL(fileURLWithPath:place.path).appendingPathComponent(rel)
    if place.remote ? dev.opened.values.flatMap({$0}).contains(where:{!$0.isEmpty && inside((Workspace.path+"/")+$0,url.path)}) : tabs.contains(where:{inside($0.path,url.path)}) {
-    _=askLocal("请先关闭该路径中的文件",url.path);return
+    _=askLocal(tr("请先关闭该路径中的文件","Close files under this path first"),url.path);return
    }
   }
-  guard let next=promptText(op=="rename" ? "重命名":op=="mkdir" ? "新建文件夹":"新建文件",place.label+"/"+rel,op=="rename" ? name:""),!next.isEmpty else{return}
+  guard let next=promptText(op=="rename" ? tr("重命名","Rename"):op=="mkdir" ? tr("新建文件夹","New folder"):tr("新建文件","New file"),place.label+"/"+rel,op=="rename" ? name:""),!next.isEmpty else{return}
   runAction(place,["op":op,"name":next,"path":rel]){result in
-   if case .failure(let e)=result {_=askLocal("操作失败",e.localizedDescription)}
+   if case .failure(let e)=result {_=askLocal(tr("操作失败","Operation failed"),e.localizedDescription)}
    if place.remote {self.dev.refreshFolder()}else{self.refresh()}
   }
  }
@@ -87,12 +87,12 @@ struct FileMenu:View {
  let place:Place,rel:String,folder:Bool
  var body:some View{
   if folder {
-   Button("新建文件…"){m.fileAction(place,"touch",rel)}
-   Button("新建文件夹…"){m.fileAction(place,"mkdir",rel)}
+   Button(tr("新建文件…","New file…")){m.fileAction(place,"touch",rel)}
+   Button(tr("新建文件夹…","New folder…")){m.fileAction(place,"mkdir",rel)}
   }
-  if !rel.isEmpty {Button("重命名…"){m.fileAction(place,"rename",rel)}}
-  Button("复制完整路径"){copyText(place.path+(rel.isEmpty ? "":"/"+rel))}
-  Button("复制相对路径"){copyText(rel)}
+  if !rel.isEmpty {Button(tr("重命名…","Rename…")){m.fileAction(place,"rename",rel)}}
+  Button(tr("复制完整路径","Copy full path")){copyText(place.path+(rel.isEmpty ? "":"/"+rel))}
+  Button(tr("复制相对路径","Copy relative path")){copyText(rel)}
  }
 }
 struct Lookup:View {
@@ -107,13 +107,13 @@ struct Lookup:View {
  func search(){
   let t=UUID();ticket=t
   if query.isEmpty {results=[];status="";return}
-  let input=query;status="搜索中…";results=[]
+  let input=query;status=tr("搜索中…","Searching…");results=[]
   DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
    guard ticket==t else{return}
    runAction(place,["op":content ? "grep":"find","query":input]){r in
     guard ticket==t else{return}
     switch r{
-    case .success(let a):results=a.hits ?? [];status="\(results.count) 项"+(a.truncated==true ? " · 已截断":"")
+    case .success(let a):results=a.hits ?? [];status=tr("\(results.count) 项","\(results.count) results")+(a.truncated==true ? tr(" · 已截断"," · Truncated"):"")
     case .failure(let e):status=e.localizedDescription
     }
    }
@@ -121,10 +121,10 @@ struct Lookup:View {
  }
  var body:some View{
   VStack(alignment:.leading,spacing:9){
-   Text(content ? "搜索代码":"快速打开").fontWeight(.semibold)
+   Text(content ? tr("搜索代码","Search code"):tr("快速打开","Quick open")).fontWeight(.semibold)
    Text(place.label).font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-   TextField(content ? "输入代码片段":"输入文件名或相对路径",text:$query).textFieldStyle(.roundedBorder).focused($focused).onSubmit{if let h=results.first{m.openResult(place,h)}}.onChange(of:query){_,_ in search()}
-   Text(status.isEmpty ? "忽略依赖和构建目录":status).font(.caption).foregroundStyle(.secondary)
+   TextField(content ? tr("输入代码片段","Enter code snippet"):tr("输入文件名或相对路径","Enter filename or relative path"),text:$query).textFieldStyle(.roundedBorder).focused($focused).onSubmit{if let h=results.first{m.openResult(place,h)}}.onChange(of:query){_,_ in search()}
+   Text(status.isEmpty ? tr("忽略依赖和构建目录","Skip dependencies and build folders"):status).font(.caption).foregroundStyle(.secondary)
    ScrollView{
     LazyVStack(alignment:.leading,spacing:1){
      ForEach(results){h in
@@ -145,6 +145,7 @@ struct Lookup:View {
 struct GitPanel:View {
  @EnvironmentObject var m:Model
  let place:Place
+ let site:RepositorySite?
  @State var info=Answer()
  @State var selected:Change?
  @State var cached=false
@@ -173,15 +174,15 @@ struct GitPanel:View {
  }
  func execute(_ op:String,_ c:Change?=nil,_ text:String="",_ hunk:Int=0){
   guard !busy else{return}
-  let label=["commit":"提交","push":"推送到 origin","pull":"从 origin 快进拉取","switch":"切换分支","create":"创建并切换分支","revert":"放弃此文件未暂存的改动","hunk":"放弃第 \(hunk+1) 段未暂存改动","fetch":"获取 origin 更新"]
+  let label=["commit":tr("提交","Commit"),"push":tr("推送到 origin","Push to origin"),"pull":tr("从 origin 快进拉取","Fast-forward from origin"),"switch":tr("切换分支","Switch branch"),"create":tr("创建并切换分支","Create and switch branch"),"revert":tr("放弃此文件未暂存的改动","Discard unstaged changes in this file"),"hunk":tr("放弃第 \(hunk+1) 段未暂存改动","Discard unstaged hunk \(hunk+1)"),"fetch":tr("获取 origin 更新","Fetch from origin")]
   if let title=label[op] {
-   var details=place.label+"\n分支 "+(info.branch ?? "")+"\n"+text
+   var details=place.label+tr("\n分支 ","\nBranch ")+(info.branch ?? "")+"\n"+text
    if let c=c {details+="\n"+c.path}
    if op=="commit"{details+="\n\n"+staged.map{$0.path}.joined(separator:"\n")}
-   if op=="hunk" || op=="revert" {details+="\n此操作会永久丢弃选中的未暂存内容。"}
+   if op=="hunk" || op=="revert" {details+=tr("\n此操作会永久丢弃选中的未暂存内容。","\nThis permanently discards the selected unstaged changes.")}
    guard askLocal(title+"？",details,title) else{return}
   }
-  serial+=1;busy=true;notice="正在执行…"
+  serial+=1;busy=true;notice=tr("正在执行…","Working…")
   let rev=(op=="hunk" || op=="revert") ? patch.revision:info.revision
   let args=["op":op,"path":c?.path ?? "","text":text,"revision":rev ?? "","branch":info.branch ?? "","cached":cached ? "yes":"no","hunk":String(hunk)]
   runAction(place,args){r in
@@ -205,13 +206,13 @@ struct GitPanel:View {
     HStack(spacing:5){
      Button{
       cached=isIndex;selected=c;patch=Answer()
-      serial+=1;busy=true;notice="读取差异…"
+      serial+=1;busy=true;notice=tr("读取差异…","Loading diff…")
       runAction(place,["op":"diff","path":c.path,"cached":isIndex ? "yes":"no"]){res in
        busy=false
        switch res {case .success(let a):patch=a;notice="";case .failure(let e):notice=e.localizedDescription}
       }
      }label:{HStack{Text(c.path).lineLimit(1).truncationMode(.middle);Spacer();Text(c.code).font(.caption.monospaced()).foregroundStyle(.orange)}.contentShape(Rectangle())}.help(c.path)
-     Button{execute(isIndex ? "unstage":"stage",c)}label:{Image(systemName:isIndex ? "minus":"plus").frame(width:22,height:22)}.help(isIndex ? "取消暂存":"暂存")
+     Button{execute(isIndex ? "unstage":"stage",c)}label:{Image(systemName:isIndex ? "minus":"plus").frame(width:22,height:22)}.help(isIndex ? tr("取消暂存","Unstage"):tr("暂存","Stage"))
     }
    }
   }
@@ -225,34 +226,35 @@ struct GitPanel:View {
     Label(info.branch ?? "…",systemImage:"arrow.triangle.branch").lineLimit(1).help(info.branch ?? "")
     Button{load()}label:{Image(systemName:"arrow.clockwise")}
     Menu{
-     Button("提交历史"){execute("history")}
-     Menu("切换分支"){ForEach(info.branches ?? [],id:\.self){b in Button(b){execute("switch",nil,b)}.disabled(b==info.branch)}}
-     Button("新建分支…"){if let b=promptText("新建分支",place.label){execute("create",nil,b)}}
+     Button(tr("提交历史","Commit history")){execute("history")}
+     Menu(tr("切换分支","Switch branch")){ForEach(info.branches ?? [],id:\.self){b in Button(b){execute("switch",nil,b)}.disabled(b==info.branch)}}
+     Button(tr("新建分支…","New branch…")){if let b=promptText(tr("新建分支","New branch"),place.label){execute("create",nil,b)}}
      Divider()
-     Button("Fetch · 获取"){execute("fetch")}
-     Button("Pull · 仅快进"){execute("pull")}
-     Button("Push · 当前分支"){execute("push")}
+     Button(tr("Fetch · 获取","Fetch")){execute("fetch")}
+     Button(tr("Pull · 仅快进","Pull · Fast-forward only")){execute("pull")}
+     Button(tr("Push · 当前分支","Push · Current branch")){execute("push")}
     }label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
    }.help(place.label)
    if !notice.isEmpty {Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
    if expanded{
+    if let site {RepositoryLinks(site:site,branch:info.branch ?? "")}
     if showingLog {
-     Button("‹ 返回变更"){showingLog=false}
+     Button(tr("‹ 返回变更","‹ Changes")){showingLog=false}
      Text(verbatim:log).font(.system(size:11,design:.monospaced)).textSelection(.enabled)
     } else if let c=selected {
      Button("‹ "+c.path){selected=nil;patch=Answer();notice=""}.lineLimit(2)
-     Text(cached ? "已暂存差异":"工作区差异").font(.caption).foregroundStyle(.secondary)
+     Text(cached ? tr("已暂存差异","Staged diff"):tr("工作区差异","Working tree diff")).font(.caption).foregroundStyle(.secondary)
      if let diff=patch.message {
       HStack{
-       Button(cached ? "取消暂存":"暂存"){execute(cached ? "unstage":"stage",c)}.buttonStyle(.bordered)
+       Button(cached ? tr("取消暂存","Unstage"):tr("暂存","Stage")){execute(cached ? "unstage":"stage",c)}.buttonStyle(.bordered)
        if !cached && c.code != "??" && patch.truncated != true && (patch.hunks ?? 0)>0 {
-        Menu("放弃更改…"){
-         Button("整个文件"){execute("revert",c)}
-         ForEach(0..<(patch.hunks ?? 0),id:\.self){i in Button("第 \(i+1) 段"){execute("hunk",c,"",i)}}
+        Menu(tr("放弃更改…","Discard changes…")){
+         Button(tr("整个文件","Whole file")){execute("revert",c)}
+         ForEach(0..<(patch.hunks ?? 0),id:\.self){i in Button(tr("第 \(i+1) 段","Hunk \(i+1)")){execute("hunk",c,"",i)}}
         }
        }
       }
-      if patch.truncated==true {Text("仅展示前 350 KB").foregroundStyle(.orange)}
+      if patch.truncated==true {Text(tr("仅展示前 350 KB","Showing first 350 KB")).foregroundStyle(.orange)}
       LazyVStack(alignment:.leading,spacing:2){
        ForEach(Array(diff.components(separatedBy:"\n").enumerated()),id:\.offset){_,s in
         Text(verbatim:s).font(.system(size:11,design:.monospaced)).foregroundStyle(s.hasPrefix("+") ? Color.green:s.hasPrefix("-") ? Color.red:s.hasPrefix("@@") ? Color.accentColor:.primary).textSelection(.enabled)
@@ -261,14 +263,14 @@ struct GitPanel:View {
      }
     }else{
      HStack{
-      TextField("提交说明",text:$message).textFieldStyle(.roundedBorder)
-      Button{message="更新 "+staged.prefix(3).map{($0.path as NSString).lastPathComponent}.joined(separator:"、")+(staged.count>3 ? " 等 \(staged.count) 个文件":"")}label:{Image(systemName:"text.badge.plus")}.help("根据已暂存文件名生成提交说明").disabled(staged.isEmpty)
+      TextField(tr("提交说明","Commit message"),text:$message).textFieldStyle(.roundedBorder)
+      Button{message=tr("更新 ","Update ")+staged.prefix(3).map{($0.path as NSString).lastPathComponent}.joined(separator:"、")+(staged.count>3 ? tr(" 等 \(staged.count) 个文件"," and others (\(staged.count) files)"):"")}label:{Image(systemName:"text.badge.plus")}.help(tr("根据已暂存文件名生成提交说明","Generate message from staged filenames")).disabled(staged.isEmpty)
      }
-     Button{execute("commit",nil,message)}label:{Label("提交已暂存 (\(staged.count))",systemImage:"checkmark").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).disabled(staged.isEmpty || message.isEmpty || info.truncated==true)
-     if info.truncated==true {Text("超过 1000 个变更，已禁止从此处提交").foregroundStyle(.orange)}
-     if !staged.isEmpty {group("已暂存",staged,true)}
-     if !pending.isEmpty {group("更改",pending,false)}
-     if info.changes?.isEmpty==true {Text("工作区干净").foregroundStyle(.secondary).padding(.vertical,4)}
+     Button{execute("commit",nil,message)}label:{Label(tr("提交已暂存 (\(staged.count))","Commit staged (\(staged.count))"),systemImage:"checkmark").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).disabled(staged.isEmpty || message.isEmpty || info.truncated==true)
+     if info.truncated==true {Text(tr("超过 1000 个变更，已禁止从此处提交","Over 1,000 changes. Commit disabled here.")).foregroundStyle(.orange)}
+     if !staged.isEmpty {group(tr("已暂存","Staged"),staged,true)}
+     if !pending.isEmpty {group(tr("更改","Changes"),pending,false)}
+     if info.changes?.isEmpty==true {Text(tr("工作区干净","Working tree clean")).foregroundStyle(.secondary).padding(.vertical,4)}
     }
    }
   }.disabled(busy).padding(.vertical,6).onAppear{load()}.onReceive(Timer.publish(every:7,on:.main,in:.common).autoconnect()){_ in if selected==nil && !showingLog && expanded && NSApp.windows.contains(where:{$0.isVisible}) {load(true)}}
@@ -302,18 +304,18 @@ struct ActivityStrip:View{
  }
  var body:some View{
   VStack(spacing:6){
-   tool(0,"folder","文件")
-   tool(1,"doc.text.magnifyingglass","快速打开 ⌘P")
-   tool(2,"magnifyingglass","搜索代码 ⇧⌘F")
-   tool(4,"arrow.triangle.branch","Git 变更")
-   tool(7,"shippingbox","Docker 容器")
-   if m.file != nil && m.page != 4 {tool(6,"square.and.pencil","编辑器")}
+   tool(0,"folder",tr("文件","Files"))
+   tool(1,"doc.text.magnifyingglass",tr("快速打开 ⌘P","Quick open ⌘P"))
+   tool(2,"magnifyingglass",tr("搜索代码 ⇧⌘F","Search code ⇧⌘F"))
+   tool(4,"arrow.triangle.branch",tr("Git 变更","Git changes"))
+   tool(7,"shippingbox",tr("Docker 容器","Docker containers"))
+   if m.file != nil && m.page != 4 {tool(6,"square.and.pencil",tr("编辑器","Editor"))}
    Divider().padding(.horizontal,6)
-   tool(8,"person.2","子 Agent · 当前会话")
-   tool(5,"waveform.path.ecg","Agent 执行日志").overlay(alignment:.topTrailing){
+   tool(8,"person.2",tr("子 Agent · 当前会话","Subagents · Current chat"))
+   tool(5,"waveform.path.ecg",tr("Agent 执行日志","Agent activity")).overlay(alignment:.topTrailing){
     if m.page==4 ? dev.rows.contains(where:{$0.code==nil}) : !m.live.isEmpty {Circle().fill(.green).frame(width:7,height:7)}
    }
-   tool(3,"terminal","交互终端 ⌘`")
+   tool(3,"terminal",tr("交互终端 ⌘`","Interactive terminal ⌘`"))
    Spacer(minLength:0)
   }.padding(.vertical,8).frame(width:42).background(Color.primary.opacity(0.025))
  }

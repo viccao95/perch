@@ -48,3 +48,18 @@ class WorkspaceTests(unittest.TestCase):
         data = subprocess.check_output([sys.executable, "-I", "-B", SOURCES / "discover.py",
                                         token(nested), "details", token(self.root)])
         self.assertEqual(json.loads(data)[0]["path"], str(self.root))
+
+    def test_nested_github(self):
+        repo = self.root / "sources/Example"
+        repo.mkdir(parents=True)
+        subprocess.run(["git","init","-q",str(repo)],check=True)
+        subprocess.run(["git","-C",str(repo),"remote","add","origin","git@github.com:example/demo.git"],check=True)
+        (repo/"sample.txt").write_text("test")
+        (self.root/"alias").symlink_to(repo,target_is_directory=True)
+        for path in ("node_modules/ignored/.git","sources/deeper/ignored/.git"):
+            (self.root/path).mkdir(parents=True)
+        results = json.loads(subprocess.check_output([sys.executable,"-I","-B",SOURCES/"discover.py",
+                              token(self.root),"details",token(self.root)]))
+        self.assertEqual([r["path"] for r in results],[str(repo)])
+        self.assertEqual(results[0]["web"],"https://github.com/example/demo")
+        self.assertEqual(results[0]["changes"],["?? sample.txt"])
