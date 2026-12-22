@@ -1,0 +1,508 @@
+import AppKit
+import SwiftUI
+import SQLite3
+
+struct ThreadInfo:Codable,Identifiable {
+ let id:String,title:String,cwd:String
+}
+struct RemoteNode:Codable,Identifiable {
+ let name:String,folder:Bool
+ var id:String {name}
+}
+struct Packet:Decodable {
+ var rows:[ThreadInfo]?,items:[RemoteNode]?,rev:String?,text:String?,error:String?
+ var ready:Bool?,id:String?,cmd:String?,output:String?,elapsed:Double?,code:Int?,cwd:String?
+}
+struct Problem:LocalizedError {
+ let errorDescription:String?
+ init(_ s:String){errorDescription=s}
+}
+enum SSH32 {
+ static func process(_ op:String)->Process {
+  let p=Process()
+  p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
+  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2","perch-dev","/usr/bin/python3 -I -B ~/.local/share/perch/bridge.py "+op]
+  p.standardError=FileHandle.nullDevice
+  return p
+ }
+ static func request(_ op:String,_ args:[String:String]=[:])throws->Packet {
+  let p=process(op),input=Pipe(),output=Pipe()
+  p.standardInput=input;p.standardOutput=output
+  let data=try JSONEncoder().encode(args)
+  try p.run()
+  DispatchQueue.global().asyncAfter(deadline:.now()+22){if p.isRunning {p.terminate()}}
+  DispatchQueue.global().async {
+   try? input.fileHandleForWriting.write(contentsOf:data);try? input.fileHandleForWriting.close()
+  }
+  let result=output.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
+  guard let message=try? JSONDecoder().decode(Packet.self,from:result) else{throw Problem("SSH 请求失败，请检查 perch-dev 连接及转发脚本。")}
+  if let error=message.error {throw Problem(error)}
+  guard p.terminationStatus==0 else{throw Problem("远程操作失败，请刷新确认磁盘内容。")}
+  return message
+ }
+}
+final class Developer:ObservableObject {
+ @Published var section=0
+ @Published var workspace=""
+ struct Draft {let path:String, text:String, base:String, rev:String}
+ @Published var drafts=[String:Draft]()
+ var fileTicket=0
+ var saving=false
+ var hasDrafts:Bool {dirty || !drafts.isEmpty}
+ @Published var opened=[String:[String]]()
+ var lastFile=[String:String]()
+ var visibleTabs:[String] {opened[workspace] ?? []}
+ func park(){
+  guard !file.isEmpty else{return}
+  if dirty {drafts[file]=Draft(path:file,text:text,base:base,rev:revision)}
+  file="";text="";base="";revision="";hint=""
+ }
+ func selectFile(_ path:String){
+  guard !busy,!path.isEmpty,path != file else{return}
+  park()
+  if let v=drafts.removeValue(forKey:path){
+   activate(path,v.text,v.base,v.rev)
+   hint="已恢复未保存的草稿"
+  }else{transfer("read",path)}
+ }
+ func activate(_ path:String,_ body:String,_ original:String,_ rev:String){
+  if !visibleTabs.contains(path){opened[workspace,default:[]].append(path)}
+  lastFile[workspace]=path
+  file=path;text=body;base=original;revision=rev
+  dir=path.split(separator:"/").dropLast().joined(separator:"/")
+ }
+ func closeTab(_ path:String){
+  guard !busy else{return}
+  let modified=path==file ? dirty : drafts[path] != nil
+  guard !modified || askLocal("放弃远程文件草稿？",path,"放弃") else{return}
+  opened[workspace]?.removeAll{$0==path}
+  if lastFile[workspace]==path {lastFile[workspace]=nil}
+  if path==file {park()}
+  drafts[path]=nil
+  if file.isEmpty {if let next=visibleTabs.last {selectFile(next)}else{transfer("list",dir)}}
+ }
+ func follow(_ relative:String){
+  guard !saving else{return}
+  park()
+  fileTicket+=1;busy=false;nodes=[];dir=relative;workspace=relative;hint=""
+  if let path=lastFile[relative]{selectFile(path)}else{transfer("list",relative)}
+ }
+ @Published var sessions=[ThreadInfo]()
+ @Published var chosen:ThreadInfo?
+ @Published var rows=[Packet]()
+ @Published var stream="未监听"
+ @Published var nodes=[RemoteNode]()
+ @Published var dir=""
+ @Published var file=""
+ @Published var text=""
+ @Published var base=""
+ @Published var busy=false
+ @Published var hint=""
+ @Published var match="等待识别"
+ var indexedAt=Date.distantPast
+ var indexCallbacks=[([ThreadInfo]?)->Void]()
+ func cachedSession(_ id:String,at now:Date=Date())->ThreadInfo? {
+  guard now.timeIntervalSince(indexedAt)<20 else{return nil}
+  return sessions.first{$0.id.lowercased()==id}
+ }
+ var dirty:Bool {!text.utf8.elementsEqual(base.utf8)}
+ var revision="",epoch=0,watch:Process?
+ func index(_ done:@escaping ([ThreadInfo]?)->Void) {
+  indexCallbacks.append(done)
+  guard indexCallbacks.count==1 else{return}
+  DispatchQueue.global(qos:.utility).async {
+   let rows=try? SSH32.request("index").rows
+   DispatchQueue.main.async {
+    if let list=rows {self.sessions=list;self.indexedAt=Date()}
+    let pending=self.indexCallbacks;self.indexCallbacks.removeAll()
+    for callback in pending {callback(rows)}
+   }
+  }
+ }
+ func stop(){
+  epoch+=1
+  rows.removeAll{$0.code==nil}
+  if let p=watch,p.isRunning {p.terminate()}
+  watch=nil;stream="监听已停止"
+ }
+ func disconnect(){stop();chosen=nil;rows=[]}
+ func listen(_ info:ThreadInfo){
+  guard UUID(uuidString:info.id) != nil else{return}
+  if chosen?.id==info.id && watch?.isRunning==true {return}
+  stop()
+  if chosen?.id != info.id {rows=[]}
+  chosen=info;stream="正在连接…"
+  let ticket=epoch,p=SSH32.process("watch "+info.id),out=Pipe()
+  p.standardInput=FileHandle.nullDevice;p.standardOutput=out;watch=p
+  do{try p.run()}catch{stream="SSH 启动失败";return}
+  DispatchQueue.global(qos:.userInitiated).async {
+   var data=Data()
+   while true {
+    let chunk=out.fileHandleForReading.availableData
+    if chunk.isEmpty {break}
+    data.append(chunk)
+    while let i=data.firstIndex(of:10){
+     let line=data[..<i]
+     if let msg=try? JSONDecoder().decode(Packet.self,from:line){
+      DispatchQueue.main.async {
+       guard self.epoch==ticket else{return}
+       if msg.ready==true {self.stream="已监听 · 等待命令"}
+       if let error=msg.error {self.stream=error}
+       if let id=msg.id {
+        if let idx=self.rows.firstIndex(where:{$0.id==id}){self.rows[idx]=msg}
+        else {self.rows.insert(msg,at:0)}
+        if self.rows.count>50 {self.rows.removeLast()}
+        let n=self.rows.filter{$0.code==nil}.count
+        self.stream=n==0 ? "已监听 · 等待命令":"LIVE · \(n) 条执行中"
+       }
+      }
+     }
+     data.removeSubrange(...i)
+    }
+   }
+   p.waitUntilExit()
+   DispatchQueue.main.async {
+    guard self.epoch==ticket else{return}
+    self.watch=nil;self.rows.removeAll{$0.code==nil}
+    if !self.stream.contains("已有") {
+     self.stream="SSH 已断开，5 秒后重试"
+     DispatchQueue.main.asyncAfter(deadline:.now()+5){
+      guard self.epoch==ticket,self.watch==nil else{return}
+      self.listen(info)
+     }
+    }
+   }
+  }
+ }
+ func refreshFolder(){
+  guard !busy,file.isEmpty else{return}
+  let ticket=fileTicket,path=dir
+  DispatchQueue.global(qos:.utility).async {
+   let list=try? SSH32.request("files",["op":"list","path":path]).items
+   DispatchQueue.main.async {
+    guard self.fileTicket==ticket,self.file.isEmpty,let list=list else{return}
+    self.nodes=list
+   }
+  }
+ }
+ func transfer(_ op:String,_ path:String){
+  guard !busy else{return}
+  var args=["op":op,"path":path]
+  let sent=text
+  if op=="save" {
+   guard file==path,!path.isEmpty,dirty,askLocal("保存到 perch-dev？","/srv/perch-workspace/"+file,"保存") else{return}
+   args["text"]=sent;args["rev"]=revision
+  }
+  fileTicket+=1;let serial=fileTicket;guard !saving else{return}
+  saving=op=="save";busy=true;hint="连接 perch-dev…"
+  let payload=args
+  DispatchQueue.global(qos:.userInitiated).async {
+   let answer=Result{try SSH32.request("files",payload)}
+   DispatchQueue.main.async {
+    guard self.fileTicket==serial else{return}
+    self.saving=false;self.busy=false
+    switch answer {
+    case .failure(let e):self.hint=e.localizedDescription
+    case .success(let v):
+     self.hint=""
+     if let list=v.items {self.nodes=list;self.dir=path}
+     if let rev=v.rev {
+      self.revision=rev
+      if let body=v.text {self.activate(path,body,body,rev)}
+      else {self.base=sent;self.hint="已保存到 perch-dev"}
+     }
+    }
+   }
+  }
+ }
+ func back(){
+  guard !busy else{return}
+  park();lastFile[workspace]=nil;nodes=[];transfer("list",dir)
+ }
+}
+func localIndex(_ title:String)->[(URL,URL)]?{
+ let home=fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+ var db:OpaquePointer?
+ guard sqlite3_open_v2(home.appendingPathComponent("state_5.sqlite").path,&db,SQLITE_OPEN_READONLY,nil)==SQLITE_OK else{sqlite3_close(db);return nil}
+ defer{sqlite3_close(db)}
+ var rows=[(URL,URL)]()
+ for label in [title]{
+  var st:OpaquePointer?
+  guard sqlite3_prepare_v2(db,"SELECT cwd,rollout_path FROM threads WHERE archived=0 AND id=?1 LIMIT 2",-1,&st,nil)==SQLITE_OK else{return nil}
+  defer{sqlite3_finalize(st)}
+  sqlite3_bind_text(st,1,label,-1,unsafeBitCast(-1,to:sqlite3_destructor_type.self))
+  while true {
+   let r=sqlite3_step(st);if r==SQLITE_DONE {break}
+   guard r==SQLITE_ROW,let a=sqlite3_column_text(st,0),let b=sqlite3_column_text(st,1) else{return nil}
+   let cwd=pathURL(String(cString:a)).resolvingSymlinksInPath(),log=pathURL(String(cString:b)).resolvingSymlinksInPath()
+   guard inside(log.path,home.appendingPathComponent("sessions").path) else{return nil}
+   rows.append((cwd,log))
+  }
+ }
+ return rows
+}
+enum DesktopRoute:Equatable {
+ case local(String), remote(String), unknown
+ static func parse(_ route:String)->DesktopRoute {
+  guard let c=URLComponents(string:route),c.scheme==nil,c.host==nil else{return .unknown}
+  let parts=c.path.split(separator:"/")
+  guard parts.count==2,parts[0]=="local",let uuid=UUID(uuidString:String(parts[1])) else{return .unknown}
+  let id=uuid.uuidString.lowercased()
+  let hosts=(c.queryItems ?? []).filter{$0.name=="hostId"}
+  if hosts.isEmpty {return .local(id)}
+  guard hosts.count==1,let host=hosts[0].value else{return .unknown}
+  switch host {
+  case "local":return .local(id)
+  case "remote-ssh-discovered:perch-dev":return .remote(id)
+  default:return .unknown
+  }
+ }
+ // Query only the desktop's active route. Never use the last modified chat as a proxy.
+ static func decode(_ data:Data)->DesktopRoute {
+  struct Saved:Decodable {let route:String}
+  let decoder=JSONDecoder()
+  if let route=try? decoder.decode(String.self,from:data){return parse(route)}
+  if let saved=try? decoder.decode(Saved.self,from:data){return parse(saved.route)}
+  return .unknown
+ }
+ static func current()->DesktopRoute? {
+  let url=fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/.codex-global-state.sqlite")
+  var db:OpaquePointer?
+  defer{sqlite3_close(db)}
+  guard sqlite3_open_v2(url.path,&db,SQLITE_OPEN_READONLY,nil)==SQLITE_OK else{return nil}
+  var st:OpaquePointer?
+  defer{sqlite3_finalize(st)}
+  guard sqlite3_prepare_v2(db,"SELECT value FROM settings WHERE key='desktop-last-route-v1' LIMIT 2",-1,&st,nil)==SQLITE_OK,sqlite3_step(st)==SQLITE_ROW,let raw=sqlite3_column_text(st,0) else{return nil}
+  let data=Data(bytes:raw,count:Int(sqlite3_column_bytes(st,0)))
+  guard sqlite3_step(st)==SQLITE_DONE else{return .unknown}
+  return decode(data)
+ }
+}
+extension Model {
+ func startFollowing(){
+  Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] _ in self?.pollRoute()}
+  pollRoute()
+ }
+ func pollRoute(){
+  guard autoProject else{return}
+  guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty else{
+   if currentRoute != nil {routeEpoch+=1;dev.disconnect();currentRoute=nil;dev.match="等待 Codex"}
+   return
+  }
+  guard !checkingRoute,!dev.saving else{return}
+  checkingRoute=true;let generation=routeEpoch
+  DispatchQueue.global(qos:.utility).async {
+   let route=DesktopRoute.current()
+   DispatchQueue.main.async {
+    self.checkingRoute=false
+    guard self.autoProject && self.routeEpoch==generation && !self.dev.saving else{return}
+    if self.diagnostic && self.probes<450 {
+     self.probes+=1
+     let state="mode=\(self.status) page=\(self.page) match=\(self.dev.match) remote=\(self.dev.chosen?.id.suffix(6) ?? "-") local=\(self.session?.deletingPathExtension().lastPathComponent.suffix(6) ?? "-") ssh=\(self.dev.stream) visible=\(self.panel.isVisible) section=\(self.dev.section) dir=\(self.dev.dir) files=\(self.dev.nodes.count) git=\(self.remote.repos.map{$0.name}.joined(separator:",")) localRoots=\(self.repos.count)"
+     if state != self.lastProbe {
+      self.lastProbe=state
+      try? Data(state.utf8).write(to:streamDir.appendingPathComponent("route-check.txt"),options:.atomic)
+     }
+    }
+    guard let r=route else{
+     self.misses+=1
+     if self.misses==6 {self.applyRoute(.unknown)}
+     return
+    }
+    self.misses=0
+    if self.currentRoute != r || (self.nextRetry != nil && self.nextRetry! <= Date() && self.dev.match=="索引更新中") {self.applyRoute(r)}
+   }
+  }
+ }
+ func attachProject(_ f:ThreadInfo, section:Int){
+  let base="/srv/perch-workspace"
+  let path=(f.cwd as NSString).standardizingPath
+  guard inside(path,base), !dev.saving else{dev.match="目录不可用";return}
+  let relative=path==base ? "":String(path.dropFirst(base.count+1))
+  dev.section=section
+  if dev.workspace != relative || (dev.file.isEmpty && dev.nodes.isEmpty) {dev.follow(relative)}
+  else if section==1 {dev.refreshFolder()}
+  remote.follow(path)
+  dev.listen(f)
+  page=4;position()
+ }
+ func applyRoute(_ r:DesktopRoute) {
+  guard !dev.saving else{return}
+  let section=page==4 ? dev.section : (page==1 ? 2 : page==3 ? 0:1)
+  switch r {case .remote:break;default:remote.reset()}
+  dev.fileTicket+=1;dev.busy=false
+  if r != currentRoute {retries=0;if extra != 7 && extra != 8 {extra=0}}
+  currentRoute=r;routeEpoch+=1;let ticket=routeEpoch
+  nextRetry=nil
+  dev.disconnect()
+  session=nil;live=[];feeds=[]
+  func unavailable(){
+   self.retries+=1
+   if self.retries<=3 {self.dev.match="索引更新中";self.nextRetry=Date().addingTimeInterval(Double(self.retries)*1.5)}
+   else{self.dev.match="未匹配 · 请手选"}
+  }
+  switch r {
+  case .unknown:
+   dev.match="待选择对话";return
+  case .local(let id):
+   automaticRemote=false
+   guard let rows=localIndex(id),rows.count==1,let (cwd,log)=rows.first else{unavailable();return}
+   let sameRoot=active==cwd && page != 4
+   active=cwd;session=log;dev.match="本机"
+   files=section != 2;page=section==2 ? 1:section==1 ? 0:3
+   if !sameRoot {repos=[]};if extra==0 {refresh()};position()
+  case .remote(let id):
+   dev.match="匹配中";automaticRemote=true
+   if let f=dev.cachedSession(id){
+    dev.match="perch-dev";attachProject(f,section:section);return
+   }
+   dev.index{list in
+    guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject,self.dev.match=="匹配中" else{return}
+    guard let f=list?.first(where:{$0.id.lowercased()==id}) else{unavailable();return}
+    if self.dev.saving {self.currentRoute=nil;return}
+    self.dev.match="perch-dev";self.automaticRemote=true
+    let current=self.page==4 ? self.dev.section:(self.page==1 ? 2:self.page==3 ? 0:1)
+    self.attachProject(f,section:current)
+   }
+  }
+ }
+}
+struct DevPane:View {
+ @EnvironmentObject var m:Model
+ @ObservedObject var d:Developer
+ @State var selected:String?
+ var body:some View{
+  VStack(spacing:7){
+   if d.section==1 || d.section==2 {Text("/srv/perch-workspace"+(d.workspace.isEmpty ? "":"/"+d.workspace)).font(.caption).lineLimit(1).truncationMode(.middle).help(d.workspace).textSelection(.enabled)}
+   if d.match=="匹配中" || d.match=="索引更新中" {Spacer();ProgressView("正在切换项目…");Spacer()}else if d.section==0 {terminal}
+   else if d.section==1 {files}
+   else {RemotePane(c:m.remote)}
+  }.padding(.horizontal,8).padding(.top,7)
+  .onChange(of:d.chosen?.id){_,_ in selected=nil}
+  .onAppear{if d.sessions.isEmpty && d.match != "匹配中" {d.index{_ in}};m.position()}
+  .onChange(of:d.section){_,s in if s==1 && d.nodes.isEmpty && d.file.isEmpty {d.transfer("list",d.dir)};m.position()}
+  .onChange(of:d.file){_,_ in m.position()}
+ }
+ var terminal:some View {
+  let entry=d.rows.first{$0.id==selected} ?? d.rows.first(where:{$0.code==nil}) ?? d.rows.first
+  return VStack(alignment:.leading,spacing:8){
+   HStack{
+    Menu{
+     ForEach(d.sessions){s in Button(String(s.title.prefix(35))+" · "+String(s.id.suffix(6))){selected=nil;m.setAutomatic(false);d.match="手动选择";m.attachProject(s,section:0)}}
+    }label:{Text(d.chosen?.title ?? "选择开发机对话").lineLimit(1)}.menuStyle(.borderlessButton)
+    Button{d.index{_ in}}label:{Image(systemName:"arrow.clockwise")}.help("刷新远程会话")
+   }
+   if let s=d.chosen {
+    Text("会话 · "+String(s.id.suffix(6))).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+   }
+   HStack{
+    Text(d.stream).foregroundStyle(d.stream.hasPrefix("LIVE") ? Color.green:.secondary)
+    Spacer()
+    if d.watch != nil || d.stream.contains("重试") {Button("停止"){d.stop()}}
+    else if let s=d.chosen {Button("重连"){d.listen(s)}}
+   }
+   Divider()
+   if let e=entry {
+    ScrollView{
+     LazyVStack(spacing:2){
+      ForEach(d.rows,id:\.id){r in
+       Button{selected=r.id}label:{
+        HStack{Circle().fill(r.code==nil && d.watch != nil ? Color.green:Color.secondary).frame(width:6)
+         Text(verbatim:r.cmd ?? "").lineLimit(1);Spacer();Text(r.code.map{"exit \($0)"} ?? (d.watch==nil ? "中断":"LIVE"))
+        }.font(.system(size:11,design:.monospaced)).padding(6).background(Color.primary.opacity(e.id==r.id ? 0.08:0),in:RoundedRectangle(cornerRadius:6))
+       }
+      }
+     }
+    }.frame(maxHeight:144)
+    HStack{Text(String(format:"%.1fs",e.elapsed ?? 0));Spacer();Button("跟随"){selected=nil};Button("复制输出"){copyText(e.output ?? "")}}
+    ScrollViewReader{proxy in
+     ScrollView{
+      VStack(alignment:.leading,spacing:8){
+       Text(verbatim:"$ "+(e.cmd ?? "")).foregroundStyle(Color.accentColor)
+       Text(verbatim:e.output ?? "")
+       Color.clear.frame(height:1).id("end")
+      }.font(.system(size:11,design:.monospaced)).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(8)
+     }.background(Color(nsColor:.textBackgroundColor)).onChange(of:e.output){_,_ in if selected==nil {proxy.scrollTo("end",anchor:.bottom)}}
+    }
+   }else{
+    Spacer()
+    Text("在 perch-dev 的 Codex 中审核并信任 Perch Hook 后，运行新命令。这里只显示连接后转发的命令。").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+    Spacer()
+   }
+
+  }
+ }
+ var files:some View{
+  VStack(alignment:.leading,spacing:8){
+   if !d.visibleTabs.isEmpty {
+    ScrollViewReader{scroll in
+     ScrollView(.horizontal,showsIndicators:false){
+      HStack(spacing:3){
+       ForEach(d.visibleTabs,id:\.self){path in
+        HStack(spacing:5){
+         if path==d.file ? d.dirty : d.drafts[path] != nil {Circle().fill(.orange).frame(width:6,height:6)}
+         Button((path as NSString).lastPathComponent){d.selectFile(path)}.lineLimit(1)
+         Button{d.closeTab(path)}label:{Image(systemName:"xmark").font(.caption2)}
+        }.padding(6).background(Color.primary.opacity(path==d.file ? 0.10:0.03),in:RoundedRectangle(cornerRadius:5)).help(path).id(path)
+       }
+      }
+     }.onChange(of:d.file,initial:true){_,path in scroll.scrollTo(path)}
+    }.disabled(d.busy)
+   }
+   if !d.hint.isEmpty {Text(d.hint).textSelection(.enabled).foregroundStyle(.orange)}
+   if d.file.isEmpty{
+    HStack{
+     Button{d.transfer("list",d.dir.split(separator:"/").dropLast().joined(separator:"/"))}label:{Image(systemName:"arrow.up")}.disabled(d.dir.isEmpty)
+     Text(d.dir.isEmpty ? "工作区":d.dir).lineLimit(1).truncationMode(.head)
+     Spacer()
+     Menu{FileMenu(place:Place(remote:true,path:"/srv/perch-workspace"),rel:d.dir,folder:true)}label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+     Button{d.transfer("list",d.dir)}label:{Image(systemName:"arrow.clockwise")}
+    }.disabled(d.busy)
+    ScrollView{
+     LazyVStack(alignment:.leading,spacing:0){
+      ForEach(d.nodes){node in
+       Button{
+        let path=d.dir.isEmpty ? node.name:d.dir+"/"+node.name
+        if node.folder {d.transfer("list",path)}else{d.selectFile(path)}
+       }label:{
+        HStack{Image(systemName:node.folder ? "folder":"doc.text").frame(width:18);Text(node.name).lineLimit(1);Spacer()}.frame(height:25).contentShape(Rectangle())
+       }.disabled(d.busy).contextMenu{FileMenu(place:Place(remote:true,path:"/srv/perch-workspace"),rel:d.dir.isEmpty ? node.name:d.dir+"/"+node.name,folder:node.folder)}
+      }
+     }
+    }
+   }else{
+    HStack{
+     Button{d.back()}label:{Image(systemName:"chevron.left")}.disabled(d.busy)
+     Text(d.file).lineLimit(1).truncationMode(.head).help(d.file)
+     Spacer()
+     Button("保存到开发机"){d.transfer("save",d.file)}.buttonStyle(.borderedProminent).disabled(!d.dirty || d.busy)
+    }
+    RemoteEditor(text:$d.text,path:d.file,model:m).id(d.file)
+   }
+  }
+ }
+}
+struct RemoteEditor:NSViewRepresentable {
+ @Binding var text:String
+ let path:String
+ let model:Model
+ class Handler:NSObject,NSTextViewDelegate{
+  let owner:RemoteEditor
+  let regex:NSRegularExpression?
+  init(_ v:RemoteEditor){owner=v;regex=Syntax.pattern(URL(fileURLWithPath:v.path))}
+  func textDidChange(_ n:Notification){
+   guard let v=n.object as? NSTextView else{return}
+   owner.text=v.string;Syntax.paint(v,regex)
+  }
+ }
+ func makeCoordinator()->Handler{Handler(self)}
+ func makeNSView(context:Context)->NSScrollView{
+  let scroll=NSTextView.scrollableTextView(),v=scroll.documentView as! NSTextView
+  v.isRichText=false;v.allowsUndo=true;v.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+  v.isAutomaticQuoteSubstitutionEnabled=false;v.isAutomaticDashSubstitutionEnabled=false;v.isAutomaticTextReplacementEnabled=false;v.isAutomaticSpellingCorrectionEnabled=false
+  v.textContainerInset=NSSize(width:8,height:9);v.string=text;v.delegate=context.coordinator;Syntax.paint(v,context.coordinator.regex)
+  v.usesFindBar=true;if model.jumpLine>0 {jump(v,model.jumpLine);model.jumpLine=0}
+  return scroll
+ }
+ func updateNSView(_ scroll:NSScrollView,context:Context){}
+}
