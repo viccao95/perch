@@ -11,14 +11,16 @@ struct Answer:Decodable {
 }
 func action(_ place:Place,_ args:[String:String])throws->Answer{
  guard let url=Bundle.main.url(forResource:args["op"]=="agents" ? "agents":args["op"]?.hasPrefix("docker-")==true ? "containers":"actions",withExtension:"py") else{throw Problem("组件缺失")}
+ if place.remote && Workspace.current==nil {throw Problem("请先配置开发机")}
  var data=args;data["root"]=place.path
+ if place.remote {data["workspace"]=Workspace.path}
  let input=try JSONEncoder().encode(data).base64EncodedString()
  var script=Data(("import json,base64\nrequest=json.loads(base64.b64decode('"+input+"'))\nremoteMode="+(place.remote ? "True":"False")+"\n").utf8)
  script.append(try Data(contentsOf:url))
  let p=Process(),writer=Pipe(),reader=Pipe()
  if place.remote {
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
-  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=7","-o","ControlPath=none","perch-dev","/usr/bin/python3 -I -B -"]
+  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=7","-o","ControlPath=none",Workspace.hostName,"/usr/bin/python3 -I -B -"]
  }else{p.executableURL=URL(fileURLWithPath:"/usr/bin/python3");p.arguments=["-I","-B","-"]}
  p.standardInput=writer;p.standardOutput=reader;p.standardError=FileHandle.nullDevice
  try p.run()
@@ -66,7 +68,7 @@ extension Model {
   let name=(rel as NSString).lastPathComponent
   if op=="rename" {
    let url=URL(fileURLWithPath:place.path).appendingPathComponent(rel)
-   if place.remote ? dev.opened.values.flatMap({$0}).contains(where:{!$0.isEmpty && inside("/srv/perch-workspace/"+$0,url.path)}) : tabs.contains(where:{inside($0.path,url.path)}) {
+   if place.remote ? dev.opened.values.flatMap({$0}).contains(where:{!$0.isEmpty && inside((Workspace.path+"/")+$0,url.path)}) : tabs.contains(where:{inside($0.path,url.path)}) {
     _=askLocal("请先关闭该路径中的文件",url.path);return
    }
   }
@@ -78,7 +80,7 @@ extension Model {
  }
 }
 func remoteRelative(_ p:Place,_ rel:String)->String{
- String((p.path+"/"+rel).dropFirst("/srv/perch-workspace/".count))
+ String((p.path+"/"+rel).dropFirst((Workspace.path+"/").count))
 }
 struct FileMenu:View {
  @EnvironmentObject var m:Model

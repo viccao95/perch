@@ -20,8 +20,11 @@ struct Problem:LocalizedError {
 enum SSH32 {
  static func process(_ op:String)->Process {
   let p=Process()
+  guard Workspace.current != nil, let url=Bundle.main.url(forResource:"bridge",withExtension:"py"),
+        let script=try? Data(contentsOf:url) else{p.executableURL=URL(fileURLWithPath:"/usr/bin/false");return p}
+  let runner="/usr/bin/python3 -I -B -c 'import base64;exec(base64.b64decode(\""+script.base64EncodedString()+"\"))' "+Workspace.token+" "
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
-  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2","perch-dev","/usr/bin/python3 -I -B ~/.local/share/perch/bridge.py "+op]
+  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,runner+op]
   p.standardError=FileHandle.nullDevice
   return p
  }
@@ -35,7 +38,7 @@ enum SSH32 {
    try? input.fileHandleForWriting.write(contentsOf:data);try? input.fileHandleForWriting.close()
   }
   let result=output.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
-  guard let message=try? JSONDecoder().decode(Packet.self,from:result) else{throw Problem("SSH 请求失败，请检查 perch-dev 连接及转发脚本。")}
+  guard let message=try? JSONDecoder().decode(Packet.self,from:result) else{throw Problem("SSH 请求失败，请检查 \(Workspace.hostName) 连接及转发脚本。")}
   if let error=message.error {throw Problem(error)}
   guard p.terminationStatus==0 else{throw Problem("远程操作失败，请刷新确认磁盘内容。")}
   return message
@@ -190,11 +193,11 @@ final class Developer:ObservableObject {
   var args=["op":op,"path":path]
   let sent=text
   if op=="save" {
-   guard file==path,!path.isEmpty,dirty,askLocal("保存到 perch-dev？","/srv/perch-workspace/"+file,"保存") else{return}
+   guard file==path,!path.isEmpty,dirty,askLocal("保存到 \(Workspace.hostName)？",(Workspace.path+"/")+file,"保存") else{return}
    args["text"]=sent;args["rev"]=revision
   }
   fileTicket+=1;let serial=fileTicket;guard !saving else{return}
-  saving=op=="save";busy=true;hint="连接 perch-dev…"
+  saving=op=="save";busy=true;hint="连接 \(Workspace.hostName)…"
   let payload=args
   DispatchQueue.global(qos:.userInitiated).async {
    let answer=Result{try SSH32.request("files",payload)}
@@ -209,7 +212,7 @@ final class Developer:ObservableObject {
      if let rev=v.rev {
       self.revision=rev
       if let body=v.text {self.activate(path,body,body,rev)}
-      else {self.base=sent;self.hint="已保存到 perch-dev"}
+      else {self.base=sent;self.hint="已保存到 \(Workspace.hostName)"}
      }
     }
    }
@@ -253,7 +256,7 @@ enum DesktopRoute:Equatable {
   guard hosts.count==1,let host=hosts[0].value else{return .unknown}
   switch host {
   case "local":return .local(id)
-  case "remote-ssh-discovered:perch-dev":return .remote(id)
+  case "remote-ssh-discovered:"+Workspace.hostName where Workspace.current != nil:return .remote(id)
   default:return .unknown
   }
  }
@@ -315,7 +318,7 @@ extension Model {
   }
  }
  func attachProject(_ f:ThreadInfo, section:Int){
-  let base="/srv/perch-workspace"
+  let base=Workspace.path
   let path=(f.cwd as NSString).standardizingPath
   guard inside(path,base), !dev.saving else{dev.match="目录不可用";return}
   let relative=path==base ? "":String(path.dropFirst(base.count+1))
@@ -354,13 +357,13 @@ extension Model {
   case .remote(let id):
    dev.match="匹配中";automaticRemote=true
    if let f=dev.cachedSession(id){
-    dev.match="perch-dev";attachProject(f,section:section);return
+    dev.match=Workspace.hostName;attachProject(f,section:section);return
    }
    dev.index{list in
     guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject,self.dev.match=="匹配中" else{return}
     guard let f=list?.first(where:{$0.id.lowercased()==id}) else{unavailable();return}
     if self.dev.saving {self.currentRoute=nil;return}
-    self.dev.match="perch-dev";self.automaticRemote=true
+    self.dev.match=Workspace.hostName;self.automaticRemote=true
     let current=self.page==4 ? self.dev.section:(self.page==1 ? 2:self.page==3 ? 0:1)
     self.attachProject(f,section:current)
    }
@@ -373,7 +376,7 @@ struct DevPane:View {
  @State var selected:String?
  var body:some View{
   VStack(spacing:7){
-   if d.section==1 || d.section==2 {Text("/srv/perch-workspace"+(d.workspace.isEmpty ? "":"/"+d.workspace)).font(.caption).lineLimit(1).truncationMode(.middle).help(d.workspace).textSelection(.enabled)}
+   if d.section==1 || d.section==2 {Text(Workspace.path+(d.workspace.isEmpty ? "":"/"+d.workspace)).font(.caption).lineLimit(1).truncationMode(.middle).help(d.workspace).textSelection(.enabled)}
    if d.match=="匹配中" || d.match=="索引更新中" {Spacer();ProgressView("正在切换项目…");Spacer()}else if d.section==0 {terminal}
    else if d.section==1 {files}
    else {RemotePane(c:m.remote)}
@@ -426,7 +429,7 @@ struct DevPane:View {
     }
    }else{
     Spacer()
-    Text("在 perch-dev 的 Codex 中审核并信任 Perch Hook 后，运行新命令。这里只显示连接后转发的命令。").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+    Text("在 \(Workspace.hostName) 的 Codex 中审核并信任 Perch Hook 后，运行新命令。这里只显示连接后转发的命令。").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
     Spacer()
    }
 
@@ -455,7 +458,7 @@ struct DevPane:View {
      Button{d.transfer("list",d.dir.split(separator:"/").dropLast().joined(separator:"/"))}label:{Image(systemName:"arrow.up")}.disabled(d.dir.isEmpty)
      Text(d.dir.isEmpty ? "工作区":d.dir).lineLimit(1).truncationMode(.head)
      Spacer()
-     Menu{FileMenu(place:Place(remote:true,path:"/srv/perch-workspace"),rel:d.dir,folder:true)}label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+     Menu{FileMenu(place:Place(remote:true,path:Workspace.path),rel:d.dir,folder:true)}label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
      Button{d.transfer("list",d.dir)}label:{Image(systemName:"arrow.clockwise")}
     }.disabled(d.busy)
     ScrollView{
@@ -466,7 +469,7 @@ struct DevPane:View {
         if node.folder {d.transfer("list",path)}else{d.selectFile(path)}
        }label:{
         HStack{Image(systemName:node.folder ? "folder":"doc.text").frame(width:18);Text(node.name).lineLimit(1);Spacer()}.frame(height:25).contentShape(Rectangle())
-       }.disabled(d.busy).contextMenu{FileMenu(place:Place(remote:true,path:"/srv/perch-workspace"),rel:d.dir.isEmpty ? node.name:d.dir+"/"+node.name,folder:node.folder)}
+       }.disabled(d.busy).contextMenu{FileMenu(place:Place(remote:true,path:Workspace.path),rel:d.dir.isEmpty ? node.name:d.dir+"/"+node.name,folder:node.folder)}
       }
      }
     }

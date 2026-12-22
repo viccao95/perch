@@ -4,20 +4,21 @@ import WebKit
 
 struct Place:Hashable {
  let remote:Bool,path:String
- var host:String {remote ? "perch-dev":"Mac"}
+ var host:String {remote ? Workspace.hostName:"Mac"}
  var label:String {host+" · "+path}
  var key:String {host+"|"+path}
 }
 extension Model {
  var place:Place {
-  if page==4 {return Place(remote:true,path:"/srv/perch-workspace"+(dev.workspace.isEmpty ? "":"/"+dev.workspace))}
+  if page==4 {return Place(remote:true,path:Workspace.path+(dev.workspace.isEmpty ? "":"/"+dev.workspace))}
   return Place(remote:false,path:active?.path ?? "")
  }
 }
 func spawnTerminal(_ place:Place,_ target:ContainerTarget?)throws->(pid_t,Int32) {
+ if place.remote && Workspace.current==nil {throw Problem("请先配置开发机")}
  let localShell=ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
  let destination=place.path.replacingOccurrences(of:"'",with:"'\\''")
- var args=place.remote ? ["/usr/bin/ssh","-tt","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ClearAllForwardings=yes","-o","ConnectTimeout=8","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3","-o","ControlPath=none","perch-dev","cd -- '"+destination+"' && exec \"$SHELL\" -i"] : [localShell,"-l"]
+ var args=place.remote ? ["/usr/bin/ssh","-tt","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ClearAllForwardings=yes","-o","ConnectTimeout=8","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3","-o","ControlPath=none",Workspace.hostName,"cd -- '"+destination+"' && exec \"$SHELL\" -i"] : [localShell,"-l"]
  if let t=target {
   let command=try t.command(place.remote,["exec","-it",t.id,"/bin/sh"])
   if place.remote {args[args.count-1]=command.joined(separator:" ")}else{args=command}
@@ -174,7 +175,7 @@ struct ShellPane:View{
    else{
     Spacer()
     Image(systemName:"terminal").font(.system(size:30)).foregroundStyle(.secondary)
-    Button(place.remote ? "连接 perch-dev":"打开本机终端"){pool.newTab(place)}.buttonStyle(.bordered).disabled(place.path.isEmpty).padding()
+    Button(place.remote ? "连接 \(Workspace.hostName)":"打开本机终端"){pool.newTab(place)}.buttonStyle(.bordered).disabled(place.path.isEmpty).padding()
     Text("切换项目将保留此处的 Shell 会话").foregroundStyle(.secondary)
     Spacer()
    }

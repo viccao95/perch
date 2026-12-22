@@ -155,8 +155,9 @@ extension Model:NSMenuDelegate {
   }
   menu.addItem(withTitle:"Perch · "+status,action:nil,keyEquivalent:"")
   add((hidden || !panel.isVisible ? "显示":"隐藏")+(hotOK ? "     ⌥⌘B":""),1)
-  add("独立浮窗",2,free);add("固定到左侧",3,left);add("根据对话匹配本机与 perch-dev",4,autoProject)
+  add("独立浮窗",2,free);add("固定到左侧",3,left);add("自动跟随 Codex 对话",4,autoProject)
   add("切换应用时保留在后台",13,keepVisible)
+  add("开发机设置…",14)
   add("SSH 开发机与 GitLab…",9)
   add("改善窗口跟随（可选辅助功能）…",5)
   menu.addItem(.separator())
@@ -173,6 +174,7 @@ extension Model:NSMenuDelegate {
   case 2:free.toggle();hidden=false;if free {panel.center()}
   case 3:left.toggle();ud.set(left,forKey:"dockOnLeft")
   case 4:setAutomatic(!autoProject)
+  case 14:editWorkspace();return
   case 13:keepVisible.toggle();ud.set(!keepVisible,forKey:"hideWhenInactive")
   case 5:
    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!);return

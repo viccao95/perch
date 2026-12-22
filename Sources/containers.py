@@ -35,7 +35,7 @@ def main():
         check([project,directory,configs]==[request[k] for k in ("project","directory","configs")])
         check(re.fullmatch("[a-z0-9][a-z0-9_-]*",project))
         base=pathlib.Path(directory).resolve(strict=True)
-        allowed=pathlib.Path("/srv/perch-workspace" if remoteMode else request["root"]).resolve(strict=True)
+        allowed=pathlib.Path(request["workspace"] if remoteMode else request["root"]).resolve(strict=True)
         check(directory.startswith("/") and os.path.commonpath([str(allowed),str(base)])==str(allowed))
         compose=args+["compose","--project-directory",str(base),"-p",project]
         for name in configs.split(","):

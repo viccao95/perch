@@ -1,7 +1,7 @@
 """Single-request file and Git operations. Arguments are JSON on stdin, never shell text."""
 import os,sys,stat,json,re,subprocess,time,hashlib
 from pathlib import Path
-BASE=Path('/srv/perch-workspace')
+BASE=Path(request["workspace"]) if globals().get("remoteMode") else None
 SKIP={'.git','node_modules','.venv','.build','__pycache__','.next','.cache','vendor','target','dist','build','Pods','.idea','.gradle','DerivedData'}
 def require(test,msg):
     if not test:raise ValueError(msg)

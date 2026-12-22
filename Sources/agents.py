@@ -147,7 +147,7 @@ def scan(home,root,remote,selected=()):
     root=str(uuid.UUID(root))
     home=home.resolve()
     db=home/"state_5.sqlite"
-    scope=Path("/srv/perch-workspace").resolve()
+    scope=Path(request["workspace"]).resolve(strict=True) if remote else None
     with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=1) as c:
         c.row_factory=sqlite3.Row
         c.execute("pragma query_only=on")

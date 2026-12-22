@@ -2,7 +2,8 @@
 import os,sys,json,time,stat,subprocess,selectors,socket,shlex,sqlite3,re,tempfile,base64,hashlib,uuid,glob,signal
 from pathlib import Path
 HOME=Path.home()
-ROOT=Path('/srv/perch-workspace')
+ROOT=None
+TOKEN=None
 TARGET=HOME/'.local/share/perch/bridge.py'
 HOOKS=HOME/'.codex/hooks.json'
 SOCK=Path('/tmp')/('perch-'+str(os.getuid()))
@@ -22,7 +23,7 @@ def sid(s):
     return str(uuid.UUID(s))
 
 def install(source):
-    cmd=shlex.join([PYTHON,'-I','-B',str(TARGET),'hook'])
+    cmd=shlex.join([PYTHON,'-I','-B',str(TARGET),TOKEN,'hook'])
     config=dict(matcher='Bash',hooks=[dict(type='command',command=cmd,timeout=3)])
     if HOOKS.is_symlink() or TARGET.is_symlink():raise ValueError('symlink')
     old=HOOKS.read_bytes() if HOOKS.exists() else b'{}'
@@ -117,7 +118,7 @@ def hook(event):
     if sock is None:return {}
     sock.close()
     # Run inside the original invocation's sandbox. Keep approval and tty handling with Codex.
-    args=[PYTHON,'-I','-B',str(TARGET),'relay-hook',session,cmd]
+    args=[PYTHON,'-I','-B',str(TARGET),TOKEN,'relay-hook',session,cmd]
     return {'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'allow','updatedInput':{'command':shlex.join(args)}}}
 
 def relay(session,cmd):
@@ -237,6 +238,12 @@ def files(req):
         if tmp:tmp.unlink(missing_ok=True)
 
 def main():
+    global TOKEN,ROOT
+    TOKEN=sys.argv.pop(1)
+    raw=base64.b64decode(TOKEN,validate=True).decode()
+    ROOT=Path(raw)
+    if raw=='/' or not ROOT.is_absolute() or str(ROOT.resolve(strict=True))!=raw or not ROOT.is_dir():
+        raise ValueError('invalid workspace')
     op=sys.argv[1]
     if op=='hook':
         try:print(json.dumps(hook(json.load(sys.stdin))))

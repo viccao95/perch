@@ -11,3 +11,4 @@ build/
 .codex/
 .ssh/
 __pycache__/
+build-stage.*/

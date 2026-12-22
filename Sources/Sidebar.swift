@@ -32,7 +32,7 @@ struct Sidebar:View {
     VStack(spacing:0){
      HStack(spacing:8){
       icon("sidebar.right","收起"){m.compact()}
-      Text(m.page==4 ? "远程 · perch-dev":"本机 · "+(m.active?.lastPathComponent ?? "Perch")).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+      Text(m.page==4 ? "远程 · \(Workspace.hostName)":"本机 · "+(m.active?.lastPathComponent ?? "Perch")).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
        .frame(maxWidth:.infinity,alignment:.leading).frame(height:40)
        .overlay {PanelGrip().help("拖动标题栏移动窗口，松开后保持浮窗")}
       if m.free {icon("rectangle.on.rectangle","恢复吸附"){m.free=false;m.position()}}
@@ -190,7 +190,7 @@ struct MatchBar:View {
  var body:some View {
   HStack(spacing:7){
    if m.page==4 {Button("‹ 本机"){m.manualHost(false)}.fixedSize().help("手动切换到本机")}
-   Text(m.autoProject ? d.match : (m.page==4 ? "perch-dev":"本机")).lineLimit(1).foregroundStyle(.secondary)
+   Text(m.autoProject ? d.match : (m.page==4 ? Workspace.hostName:"本机")).lineLimit(1).foregroundStyle(.secondary)
    Spacer(minLength:0)
    Toggle("自动跟随",isOn:Binding(get:{m.autoProject},set:{m.setAutomatic($0)}))
     .toggleStyle(.switch).controlSize(.small).fixedSize()

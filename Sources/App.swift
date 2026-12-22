@@ -44,6 +44,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   if value {pollRoute()} else if panel != nil {refresh()}
  }
  func manualHost(_ remoteHost:Bool){
+  if remoteHost && Workspace.current==nil {editWorkspace();return}
   if (page==4) != remoteHost {setAutomatic(false)}
   if !remoteHost {dev.disconnect()}
   show(remoteHost ? 4:0)

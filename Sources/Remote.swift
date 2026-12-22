@@ -22,7 +22,7 @@ func fetchRemote(_ profile:Profile)throws->[RemoteRepo]{
  let p=Process(),out=Pipe()
  p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
  let path=Data(profile.root.utf8).base64EncodedString()
- p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","UpdateHostKeys=no","-o","ConnectTimeout=7","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",profile.host,"python3 -I -B - "+path+" details"]
+ p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","UpdateHostKeys=no","-o","ConnectTimeout=7","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",profile.host,"python3 -I -B - "+path+" details "+Data((profile.host==Workspace.hostName && inside(profile.root,Workspace.path) ? Workspace.path:profile.root).utf8).base64EncodedString()]
  let f=try FileHandle(forReadingFrom:url);defer{try? f.close()}
  p.standardInput=f;p.standardOutput=out;p.standardError=FileHandle.nullDevice
  try p.run()
@@ -41,17 +41,15 @@ final class Connection:ObservableObject {
  var generation=0
  var loaded:Profile?
  init(){
-  let ud=UserDefaults.standard
-  let saved=ud.data(forKey:"remoteBinding").flatMap{try? JSONDecoder().decode(Profile.self,from:$0)}
-  host=saved?.host ?? (aliases().contains("perch-dev") ? "perch-dev":aliases().first ?? "")
-  root=saved?.root ?? (host=="perch-dev" ? "/srv/perch-workspace":"")
+  host=Workspace.hostName
+  root=Workspace.path
  }
  func reset(){
   generation+=1;running=false;repos=[];note="尚未连接";loaded=nil
  }
  func follow(_ path:String){
-  if host=="perch-dev",root==path,loaded != nil || running {return}
-  host="perch-dev";root=path;query()
+  if host==Workspace.hostName,root==path,loaded != nil || running {return}
+  host=Workspace.hostName;root=path;query()
  }
  func query(quiet:Bool=false){
   let p=Profile(host:host,root:root,title:observed)
@@ -78,18 +76,13 @@ struct RemotePane:View {
  var body:some View {
   ScrollView{
    VStack(alignment:.leading,spacing:12){
-    HStack{Label("SSH 开发机",systemImage:"server.rack").fontWeight(.semibold);Spacer();Text(c.host=="perch-dev" ? "Git":"只读").foregroundStyle(.secondary)}
-    if m.autoProject && m.dev.chosen != nil {
-     Text(c.host+" · "+c.root).font(.caption).textSelection(.enabled)
-    }else{
-    Picker("主机",selection:$c.host){ForEach(aliases(),id:\.self){h in Text(h).tag(h)}}.disabled(c.running)
-     .onChange(of:c.host){_,_ in if !c.running {c.root="";c.reset()}}
-    TextField("远程项目绝对路径",text:$c.root).textFieldStyle(.roundedBorder).disabled(c.running).onChange(of:c.root){_,_ in if c.loaded?.root != c.root && !c.running {c.reset()}}
-    }
+    HStack{Label("SSH 开发机",systemImage:"server.rack").fontWeight(.semibold);Spacer();Text(c.host==Workspace.hostName ? "Git":"只读").foregroundStyle(.secondary)}
+    Text(c.host+" · "+c.root).font(.caption).textSelection(.enabled)
+    Button("开发机设置…"){editWorkspace()}
     Button{c.query()}label:{Label("刷新 Git",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(c.running || c.host.isEmpty || !c.root.hasPrefix("/"))
     Text(c.note).foregroundStyle(.secondary).textSelection(.enabled)
     Divider()
-    ForEach(c.repos){r in RemoteRow(repo:r,editable:c.host=="perch-dev" && inside(r.path,"/srv/perch-workspace"))}
+    ForEach(c.repos){r in RemoteRow(repo:r,editable:c.host==Workspace.hostName && inside(r.path,Workspace.path))}
     Divider()
    }.padding(12)
   }

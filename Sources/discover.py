@@ -23,15 +23,16 @@ def git(path,*args):
         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=4)
     return p.stdout.decode('utf-8','replace').strip() if not p.returncode else ''
 
-def discover(path,details):
+def discover(path,details,scope):
     if not os.path.isabs(path) or not os.path.isdir(path): raise ValueError('directory unavailable')
     root=os.path.realpath(path)
+    if root!=path or scope=="/" or os.path.commonpath([root,scope])!=scope:raise ValueError("invalid workspace")
     dirs=[root]+sorted(i.path for i in os.scandir(root) if i.is_dir(follow_symlinks=False) and not i.name.startswith('.'))
     if os.path.exists(os.path.join(root,'.git')):
         dirs=[root]
-    elif root.startswith('/srv/perch-workspace/'):
+    elif root.startswith(scope+'/'):
         parent=os.path.dirname(root)
-        while parent.startswith('/srv/perch-workspace/'):
+        while parent==scope or parent.startswith(scope+'/'):
             if os.path.exists(os.path.join(parent,'.git')):
                 dirs=[parent]
                 break
@@ -49,4 +50,4 @@ def discover(path,details):
     return results
 if __name__=='__main__':
     path=base64.b64decode(sys.argv[1]).decode()
-    print(json.dumps(discover(path,sys.argv[2]=='details')))
+    print(json.dumps(discover(path,sys.argv[2]=='details',base64.b64decode(sys.argv[3]).decode())))

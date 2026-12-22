@@ -31,8 +31,9 @@ final class ContainerLogs:ObservableObject {
   stop();buffer=Data();text=""
   let p=Process(),pipe=Pipe()
   do {
+   if remote && Workspace.current==nil {throw Problem("请先配置开发机")}
    let args=try target.command(remote,["logs","--tail","150","--follow",target.id])
-   if remote {p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh");p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ControlPath=none","-o","ConnectTimeout=7","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=2","perch-dev",args.joined(separator:" ")]}
+   if remote {p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh");p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ControlPath=none","-o","ConnectTimeout=7","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=2",Workspace.hostName,args.joined(separator:" ")]}
    else {p.executableURL=URL(fileURLWithPath:args[0]);p.arguments=Array(args.dropFirst())}
    p.standardOutput=pipe;p.standardError=pipe;p.standardInput=FileHandle.nullDevice
    try p.run();process=p;status="跟随中"
@@ -92,7 +93,7 @@ struct DockerPane:View{
  @State var detail:ContainerRow?
  @State var folded=Set<String>()
  @State var revision=0
- var ready:Bool { !m.autoProject || dev.match==(place.remote ? "perch-dev":"本机") }
+ var ready:Bool { !m.autoProject || dev.match==(place.remote ? Workspace.hostName:"本机") }
  var filtered:[ContainerRow]{rows.filter{c in (!onlyRunning || c.running) && (query.isEmpty || [c.name,c.image,c.group,c.ports].contains{$0.localizedCaseInsensitiveContains(query)})}}
  func refresh(){
   guard ready,!fetching,!working else{return}
