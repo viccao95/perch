@@ -1,5 +1,5 @@
 """Local, opt-in Codex PreToolUse handler and noninteractive output relay."""
-import uuid, json, os, selectors, shlex, stat, subprocess, sys, tempfile, time
+import fcntl, uuid, json, os, selectors, shlex, stat, subprocess, sys, tempfile, time
 
 BASE = "/private/tmp/perch-live-" + str(os.getuid())
 ME = os.path.realpath(__file__)
@@ -11,12 +11,19 @@ def hook(event):
             or event["tool_input"].get("tty") or not os.path.isfile(BASE+"/enabled")):
         return {}
     try:
-        with open(BASE+"/enabled") as f:
-            pid=int(f.read(16))
-        if pid<=0:
+        info=os.lstat(BASE)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
             return {}
-        os.kill(pid,0)
-    except (OSError,ValueError):
+        with os.fdopen(os.open(BASE+"/listener.lock",os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return {}
+            try:
+                fcntl.flock(f,fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                return {}
+    except OSError:
         return {}
     shell = os.environ.get("SHELL", "/bin/zsh")
     if shell not in ("/bin/bash", "/bin/zsh", "/bin/sh"):

@@ -95,6 +95,10 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   active=roots.first
   boot()
   startFollowing()
+  if CommandLine.arguments.contains("--request-accessibility") {
+   let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+   _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
+  }
   if CommandLine.arguments.contains("--check-startup") {
    for delay in [2.0,8.0,20.0] {
     DispatchQueue.main.asyncAfter(deadline:.now()+delay){

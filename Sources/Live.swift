@@ -1,9 +1,15 @@
 import Foundation
 let streamDir=URL(fileURLWithPath:"/private/tmp/perch-live-\(getuid())")
 let flag=streamDir.appendingPathComponent("enabled")
+// Hold the lease for the process lifetime. The sandbox can check this lock without signalling Perch.
+private var lease:Int32 = -1
 func prepareStream(){
  try? fm.createDirectory(at:streamDir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
  guard let info=try? fm.attributesOfItem(atPath:streamDir.path),info[.type] as? FileAttributeType == .typeDirectory,(info[.ownerAccountID] as? NSNumber)?.uint32Value==getuid(),(info[.posixPermissions] as? NSNumber)?.intValue==448 else{return}
+ let fd=open(streamDir.appendingPathComponent("listener.lock").path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0o600)
+ guard fd>=0 else{return}
+ guard flock(fd,LOCK_EX|LOCK_NB)==0 else{close(fd);return}
+ lease=fd
  try? Data(String(getpid()).utf8).write(to:flag,options:.atomic)
 }
 struct Snapshot:Codable {

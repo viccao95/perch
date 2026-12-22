@@ -177,6 +177,8 @@ extension Model:NSMenuDelegate {
   case 14:editWorkspace();return
   case 13:keepVisible.toggle();ud.set(!keepVisible,forKey:"hideWhenInactive")
   case 5:
+   let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+   _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!);return
   case 6:
    do{
