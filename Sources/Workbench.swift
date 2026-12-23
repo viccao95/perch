@@ -297,13 +297,16 @@ struct ActivityStrip:View{
  @State var hover = -1
  func tool(_ i:Int,_ symbol:String,_ title:String)->some View{
   Button{if i==6 {m.show(2)}else{m.useTool(i)}}label:{
-   Image(systemName:symbol).font(.system(size:15,weight:.medium)).foregroundStyle(selected==i ? Color.primary:Color.secondary).frame(width:32,height:32)
-    .background(Color.primary.opacity(selected==i ? 0.10:hover==i ? 0.06:0),in:RoundedRectangle(cornerRadius:7))
+   Image(systemName:symbol).font(.system(size:15,weight:.medium)).foregroundStyle(selected==i ? Color.accentColor:Color.secondary).frame(width:32,height:32)
+    .background(selected==i ? Color.accentColor.opacity(0.11):Color.primary.opacity(hover==i ? 0.06:0),in:RoundedRectangle(cornerRadius:7))
     .contentShape(Rectangle())
-  }.help(title).accessibilityLabel(title).onHover{hover=$0 ? i:-1}
+  }.accessibilityIdentifier("perch.tool.\(i)").help(title).accessibilityLabel(title).onHover{hover=$0 ? i:-1}
  }
  var body:some View{
   VStack(spacing:6){
+   tool(5,"waveform.path.ecg",tr("工作流","Flow")).overlay(alignment:.topTrailing){
+    if m.page==4 ? dev.rows.contains(where:{$0.code==nil}) : !m.live.isEmpty {Circle().fill(.green).frame(width:7,height:7)}
+   }
    tool(0,"folder",tr("文件","Files"))
    tool(1,"doc.text.magnifyingglass",tr("快速打开 ⌘P","Quick open ⌘P"))
    tool(2,"magnifyingglass",tr("搜索代码 ⇧⌘F","Search code ⇧⌘F"))
@@ -311,9 +314,6 @@ struct ActivityStrip:View{
    tool(7,"shippingbox",tr("Docker 容器","Docker containers"))
    if m.file != nil && m.page != 4 {tool(6,"square.and.pencil",tr("编辑器","Editor"))}
    Divider().padding(.horizontal,6)
-   tool(5,"waveform.path.ecg",tr("工作流","Flow")).overlay(alignment:.topTrailing){
-    if m.page==4 ? dev.rows.contains(where:{$0.code==nil}) : !m.live.isEmpty {Circle().fill(.green).frame(width:7,height:7)}
-   }
    tool(3,"terminal",tr("交互终端 ⌘`","Interactive terminal ⌘`"))
    Spacer(minLength:0)
   }.padding(.vertical,8).frame(width:42).background(Color.primary.opacity(0.025))

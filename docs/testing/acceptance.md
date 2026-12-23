@@ -63,7 +63,7 @@ Run `bash Tests/render-activity.sh --benchmark` separately from other builds. Th
 
 ### First run and updates
 
-Run `bash Tests/verify.sh --release`, then `bash Tests/render-activity.sh` and `swift Tests/MakeDemo.swift`. Inspect the two illustrated installer frames and four simulated Orbit frames and both setup windows. Confirm the guide can be skipped and reopened without asking for Accessibility or changing SSH. With an existing profile, compare its saved settings before and after installation and verify the running process has window access.
+Run `bash Tests/verify.sh --release`, then `bash Tests/render-activity.sh`, `bash Tests/render-activity.sh --tokens` and `swift Tests/MakeDemo.swift`. Inspect both setup windows and all six simulated frames in each GIF. Check retry progress, the tool rail, timeline, quota, token comparison and cache analysis. Confirm the guide can be skipped and reopened without asking for Accessibility or changing SSH. With an existing profile, compare its saved settings before and after installation and verify the running process has window access.
 
 On disposable signed copies only, run `build/UpdateTests /scratch/Perch.app build/Perch-1.0.0-arm64.dmg /scratch/wrong.app` with 0.13.0 as the first app and a differently signed 1.0.0 as the last. This swaps and restores the first copy. Separately check the public endpoint and the manual fallback. Never use personal transcripts in demo assets.
 

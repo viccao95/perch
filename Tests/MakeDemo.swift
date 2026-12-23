@@ -1,71 +1,61 @@
-// Run after Tests/render-activity.sh. Only the synthetic Orbit fixtures are used.
+// Run after bash Tests/render-activity.sh --tokens. All data comes from RenderTokens.swift.
 import AppKit
 import ImageIO
 
-let frames=[
- ("install","Start with a click","Unzip the source and open Install.command. Approve the local signing identity on first use.","双击开始安装","解压源码，双击 Install.command。首次安装时，确认创建本机签名身份。"),
- ("upgrade","Upgrade in place","Save your work. Run the new installer at the same path. Perch checks the signer and keeps a backup.","原地升级","保存工作，用新版安装脚本更新原路径的应用。签名核对通过后，旧版会保留为备份。"),
- ("compact","One failure","The last command passed. The turn summary still points to a failed file read.","最后一步成功了","这一轮仍有一次失败。看顶部摘要，就能发现有个文件没读到。"),
- ("expanded","Four reads, one row","Expand the group to see which files Codex inspected, in order.","四次读取，合成一行","展开这组操作，按顺序查看 Codex 读过的文件。"),
- ("stale","A later edit","In the login tests, 12 checks passed before Codex edited Login.swift again.","通过后又改了代码","切到登录测试。上次通过了 12 项，但随后又修改了 Login.swift。"),
- ("retested","12 tests passed","The new run follows the last edit. Compare the output with what the model received.","复测通过 12 项","这次测试在最后一次修改之后。对照命令输出和回传给模型的结果。")
+let frames = [
+ ("fusion","Follow the retry","A test failed. Codex is trying again. See the current test number and open the earlier failure from Flow.","复测到哪一步了？","上次测试失败后，Codex 正在复测。顶部显示当前测试序号，点提示就能回看上次失败。"),
+ ("tools-open","Tools on demand","Open the grid for files, Git, search, Docker and the terminal. Hide it to give the timeline more room.","工具随用随开","点开右上角的工具栏，查看文件、Git、搜索、Docker 和终端。收起后，把空间留给时间线。"),
+ ("tokens","Trace the work","See the skill, seven GitHub calls and one subtask behind a passing test run. Open a group to inspect individual calls.","看懂执行过程","12 项测试已通过。沿时间线查看使用的技能、7 次 GitHub 调用和 1 个子任务，展开分组核对每次调用。"),
+ ("cycle","Check your quota","Open the footer to see how much of the week remains. Review recorded usage on this Mac by model.","查看剩余额度","从底栏打开用量面板，看本周还剩多少额度，以及这台 Mac 上各模型的用量记录。"),
+ ("token-detail","Compare a turn","Codex reports a 90% cache hit rate. Perch estimates 84% from the visible inputs. Open the gap for a breakdown.","对照两组数据","第 2 轮的缓存命中率，Codex 记录为 90%，Perch 按可见输入估算为 84%。点击差值查看分析。"),
+ ("cache-gap","Find the gap","Turn 2 had the largest effect on the session estimate. Its first request came after a 16-hour gap. Select the row to inspect it.","找到偏差来源","第 2 轮对会话偏差的影响最大。这轮的首个请求与上次相隔超过 16 小时。点击该行查看详情。")
 ]
 for lang in ["en","zh-Hans"] {
- let zh=lang != "en"
- let url=URL(fileURLWithPath:"Assets/"+lang+"/demo.gif")
- let dest=CGImageDestinationCreateWithURL(url as CFURL,"com.compuserve.gif" as CFString,frames.count,nil)!
+ let zh = lang != "en"
+ let url = URL(fileURLWithPath:"Assets/"+lang+"/demo.gif")
+ let dest = CGImageDestinationCreateWithURL(url as CFURL,"com.compuserve.gif" as CFString,frames.count,nil)!
  CGImageDestinationSetProperties(dest,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFLoopCount:0]] as CFDictionary)
  for (i,f) in frames.enumerated() {
-
-  let image=NSImage(size:NSSize(width:680,height:540))
+  let image=NSImage(size:NSSize(width:800,height:584))
   image.lockFocus()
-  NSColor(srgbRed:0.93,green:0.94,blue:0.97,alpha:1).setFill()
-  NSRect(x:0,y:0,width:680,height:540).fill()
+  NSGradient(starting:NSColor(srgbRed:0.95,green:0.96,blue:1,alpha:1),ending:NSColor(srgbRed:0.85,green:0.9,blue:0.97,alpha:1))!.draw(in:NSRect(origin:.zero,size:image.size),angle:315)
   let ink=NSColor(srgbRed:0.09,green:0.14,blue:0.24,alpha:1)
-  let accent=NSColor(srgbRed:0.16,green:0.33,blue:0.76,alpha:1)
-  func label(_ s:String,_ y:Int,_ size:CGFloat,_ weight:NSFont.Weight,_ color:NSColor){
+  let accent=NSColor(srgbRed:0.13,green:0.31,blue:0.74,alpha:1)
+  func label(_ s:String,_ top:CGFloat,_ size:CGFloat,_ weight:NSFont.Weight,_ color:NSColor){
    let style=NSMutableParagraphStyle()
    style.lineSpacing=5
-   (s as NSString).draw(with:NSRect(x:38,y:y,width:302,height:140),options:.usesLineFragmentOrigin,attributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:style])
+   let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:style]
+   let bounds=(s as NSString).boundingRect(with:NSSize(width:345,height:500),options:.usesLineFragmentOrigin,attributes:attrs)
+   precondition(bounds.height < (size>26 ? 52:170),s)
+   (s as NSString).draw(with:NSRect(x:38,y:top-174,width:345,height:174),options:.usesLineFragmentOrigin,attributes:attrs)
   }
-  label(zh ? "Perch   /   模拟演示    ·    RC 3":"Perch   /   Demo    ·    RC 3",350,18,.bold,accent)
-  label("0"+String(i+1)+"    /    0"+String(frames.count),245,14,.semibold,accent)
-  label(zh ? f.3:f.1,207,30,.bold,ink)
-  label(zh ? f.4:f.2,147,18,.regular,ink)
+  NSImage(contentsOfFile:"Assets/Perch.png")!.draw(in:NSRect(x:32,y:455,width:72,height:72))
+  label("Perch   /   1.2.0",439,17,.semibold,accent)
+  label(zh ? f.3:f.1,371,32,.bold,ink)
+  label(zh ? f.4:f.2,310,18,.regular,ink)
+  label((zh ? "模拟演示":"Simulated demo")+"     ·     0"+String(i+1)+" / 06",102,14,.medium,accent)
   for n in frames.indices {
-   (n<=i ? accent:ink.withAlphaComponent(0.15)).setFill()
-   NSBezierPath(roundedRect:NSRect(x:38+n*49,y:54,width:41,height:5),xRadius:2.5,yRadius:2.5).fill()
+   (n<=i ? accent:ink.withAlphaComponent(0.14)).setFill()
+   NSBezierPath(roundedRect:NSRect(x:38+n*50,y:59,width:42,height:4),xRadius:2,yRadius:2).fill()
   }
-  if f.0=="install" || f.0=="upgrade" {
-   let fresh=f.0=="install"
-   NSColor.white.setFill()
-   NSBezierPath(roundedRect:NSRect(x:350,y:60,width:302,height:420),xRadius:20,yRadius:20).fill()
-   NSImage(contentsOfFile:"Assets/Perch.png")!.draw(in:NSRect(x:460,y:363,width:82,height:82))
-   func center(_ text:String,_ y:Int,_ font:NSFont,_ color:NSColor){
-    let attrs:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:color]
-    let str=text as NSString
-    let w=str.size(withAttributes:attrs).width
-    precondition(w<296)
-    str.draw(at:NSPoint(x:501-w/2,y:CGFloat(y)),withAttributes:attrs)
-   }
-   center(fresh ? "Install.command":"bash install.sh",322,.monospacedSystemFont(ofSize:20,weight:.semibold),accent)
-   let rows=fresh
-    ? (zh ? ["确认本机签名","从源码构建","打开 Perch"]:["Confirm local signing","Build from source","Open Perch"])
-    : (zh ? ["核对签名","保留旧版备份","在原路径重新启动"]:["Verify the signer","Keep a backup","Restart at the same path"])
-   for (j,row) in rows.enumerated(){
-    center(row,247-j*53,.systemFont(ofSize:17,weight:.medium),ink)
-    if j<2 { center("↓",219-j*53,.systemFont(ofSize:16,weight:.medium),accent) }
-   }
-   center("~/Applications/Perch.app",85,.monospacedSystemFont(ofSize:14,weight:.regular),accent)
-  }else{
-   let panel=NSImage(contentsOfFile:"build/acceptance/"+lang+"-"+f.0+".png")!
-   let rect=NSRect(x:372,y:20,width:250,height:500)
-   NSBezierPath(roundedRect:rect,xRadius:12,yRadius:12).addClip()
-   panel.draw(in:rect,from:NSRect(x:0,y:f.0=="retested" ? 0 : 180,width:250,height:500),operation:.copy,fraction:1)
-  }
+  let panel=NSImage(contentsOfFile:"build/acceptance/"+lang+"-"+f.0+".png")!
+  let h=min(panel.size.height,520)
+  let rect=NSRect(x:590-panel.size.width/2,y:292-h/2,width:panel.size.width,height:h)
+  let mask=NSBezierPath(roundedRect:rect,xRadius:12,yRadius:12)
+  NSGraphicsContext.saveGraphicsState()
+  let shadow=NSShadow()
+  shadow.shadowColor=ink.withAlphaComponent(0.18)
+  shadow.shadowOffset=NSSize(width:0,height:-5)
+  shadow.shadowBlurRadius=16
+  shadow.set()
+  NSColor.white.setFill()
+  mask.fill()
+  NSGraphicsContext.restoreGraphicsState()
+  mask.addClip()
+  panel.draw(in:rect,from:NSRect(x:0,y:panel.size.height-h,width:panel.size.width,height:h),operation:.sourceOver,fraction:1)
   image.unlockFocus()
   let frame=image.cgImage(forProposedRect:nil,context:nil,hints:nil)!
-  CGImageDestinationAddImage(dest,frame,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFDelayTime:3.0]] as CFDictionary)
+  CGImageDestinationAddImage(dest,frame,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFDelayTime:4.5]] as CFDictionary)
  }
  precondition(CGImageDestinationFinalize(dest))
  let result=CGImageSourceCreateWithURL(url as CFURL,nil)!

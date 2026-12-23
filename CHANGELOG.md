@@ -2,6 +2,29 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.2.0 · Flow sidebar
+
+Show tools on demand. Open quota, session usage and Git from the footer. Jump to the previous failure during a retry and see progress when Swift reports a test index.
+
+## 1.1.3 · Cache gap analysis
+
+Open the cache comparison to rank turns by their contribution to the session gap and inspect opening request intervals. GPT-5.6 and later use an optimistic 12-hour reuse window.
+
+## 1.1.2 · Compare cache usage
+
+- Compare recorded and estimated cache hit rates for a turn or session. See the percentage-point difference and the gap in uncached input.
+- Perch estimates reuse of visible input prefixes on the transcript host. The local quota window continues to show recorded usage only.
+
+## 1.1.1 · Input cache and tokenizers
+
+- Inspect recorded cached and uncached input per turn, session and local quota window. Missing cache data stays unknown.
+- Select o200k or cl100k automatically by model or override the vocabulary in Settings. Unmapped models show an o200k fallback. Local estimates cannot determine server cache hits.
+
+## 1.1.0 · Token comparison
+
+- Compare Codex usage with an independent Perch estimate for the current session and individual turns in Flow. Open either row for input, output, the difference and turns without tool calls.
+- Local and SSH readers count visible text on the host that owns the transcript. Estimates include repeated context and may differ from billing records.
+
 ## 1.0.0-rc.3 · Swift build compatibility
 
 - Split the Flow view into smaller SwiftUI expressions to fix a compiler type-checking timeout. If RC2 failed to build, run the installer from the RC3 source folder.

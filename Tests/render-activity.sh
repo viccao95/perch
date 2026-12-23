@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 python3 -B Tests/activity_fixture.py
 d=build/acceptance
 main=Tests/RenderActivity.swift
+if [[ ${1:-} == --tokens ]]; then main=Tests/RenderTokens.swift; fi
 if [[ ${1:-} == --benchmark ]]; then
   d=build/benchmark
   main=Tests/BenchmarkActivity.swift
@@ -24,5 +25,5 @@ if [[ ${1:-} == --benchmark ]]; then
 fi
 for lang in en zh-Hans; do
   "$d/render" -perch.language "$lang"
-  "$d/render" -perch.language "$lang" --alternate
+  if [[ ${1:-} != --tokens ]]; then "$d/render" -perch.language "$lang" --alternate; fi
 done

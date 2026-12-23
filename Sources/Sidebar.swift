@@ -17,17 +17,10 @@ struct RiskNotice:View {
 }
 struct Sidebar:View {
  @EnvironmentObject var m:Model
- @Environment(\.colorScheme) var scheme
  @State var filter=""
  var repo:Repo? {m.repos.first{$0.url==m.active}}
  var gitRows:[Repo] {m.repos.filter{!$0.branch.isEmpty}}
  var changeCount:Int {m.page==1 && m.followingLocal ? gitRows.reduce(0){$0+$1.changes.count} : repo?.changes.count ?? 0}
- var branchLabel:String {
-  if m.page==1 && m.followingLocal && !gitRows.isEmpty {
-   return gitRows.count==1 ? gitRows[0].branch:tr("\(gitRows.count) 个仓库","\(gitRows.count) repos")
-  }
-  return repo?.branch.isEmpty==false ? repo!.branch:tr("本地","Local")
- }
  var last:Entry? {m.live.first ?? m.feed?.entries.last}
  var body:some View {
   Group{
@@ -54,15 +47,24 @@ struct Sidebar:View {
     VStack(spacing:0){
      HStack(spacing:8){
       icon("sidebar.right",tr("收起","Collapse")){m.compact()}
-      Text(m.page==4 ? tr("远程 · \(Workspace.hostName)","Remote · \(Workspace.hostName)"):tr("本机 · ","Local · ")+(m.active?.lastPathComponent ?? "Perch")).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-       .frame(maxWidth:.infinity,alignment:.leading).frame(height:40)
-       .overlay {PanelGrip().help(tr("拖动标题栏移动窗口，松开后保持浮窗","Drag the title bar to detach the window"))}
+      WorkspaceTitle(d:m.dev)
       if m.free {icon("rectangle.on.rectangle",tr("恢复吸附","Dock again")){m.free=false;m.position()}}
-      icon("server.rack",tr("SSH 开发机与 GitHub / GitLab","SSH & GitHub / GitLab")){m.manualHost(true)}
-      icon("folder.badge.plus",tr("添加项目","Add project")){m.add()}
-      icon("minus",tr("隐藏 ⌥⌘B","Hide ⌥⌘B")){m.toggle()}
-     }.padding(.horizontal,10).frame(height:40)
-     MatchBar(d:m.dev)
+      Button{m.toolsVisible.toggle()}label:{
+       Image(systemName:"square.grid.2x2").frame(width:26,height:26)
+        .foregroundStyle(m.toolsVisible ? Color.accentColor:Color.secondary)
+        .background(Color.accentColor.opacity(m.toolsVisible ? 0.11:0),in:RoundedRectangle(cornerRadius:7))
+      }.accessibilityLabel(m.toolsVisible ? tr("收起工具栏","Hide tools"):tr("展开工具栏","Show tools")).help(m.toolsVisible ? tr("收起工具栏","Hide tools"):tr("展开工具栏","Show tools")).accessibilityIdentifier("perch.tools")
+      Menu {
+       Button(tr("添加项目…","Add project…")){m.add()}
+       Button(tr("SSH 开发机与 GitHub / GitLab…","SSH & GitHub / GitLab…")){m.manualHost(true)}
+       if m.page==4 {Button(tr("切换至本机","Switch to local")){m.manualHost(false)}}
+       Divider()
+       Button(tr("工作流","Flow")){m.useTool(5)}
+       Button(tr("设置与更新…","Setup & Updates…")){m.showSetup()}
+       Button(tr("隐藏 Perch","Hide Perch")){m.toggle()}
+      }label:{Image(systemName:"ellipsis").frame(width:22,height:24)}
+       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tr("更多","More"))
+     }.padding(.horizontal,11).frame(height:44)
      Divider()
      HStack(spacing:0){
      VStack(spacing:0){
@@ -116,20 +118,20 @@ struct Sidebar:View {
       }
      }
      }.frame(maxWidth:.infinity,maxHeight:.infinity)
-     Divider()
-     ActivityStrip(dev:m.dev)
+     if m.toolsVisible {
+      Divider()
+      ActivityStrip(dev:m.dev)
      }
-     Divider()
-     if m.page==4 {DevStatus(d:m.dev).font(.caption).foregroundStyle(.secondary).frame(height:27)}else{HStack(spacing:5){
-      Image(systemName:"arrow.triangle.branch");Text(branchLabel).lineLimit(1)
-      Spacer();Text(tr("\(changeCount) 项变更","\(changeCount) changes"))
-      if m.anyDirty {Circle().fill(.orange).frame(width:6)}
-     }.font(.system(size:11)).foregroundStyle(.secondary).padding(.horizontal,12).frame(height:27)}
+     }
+     if m.extra != 0 || (m.page != 3 && m.page != 4) || m.waitingForRoute {
+      Divider()
+      StatusBar(quota:m.quota,remote:m.remote,report:nil)
+     }
     }
    }
   }.font(.system(size:12)).buttonStyle(.plain).controlSize(.small)
   .frame(maxWidth:.infinity,maxHeight:.infinity)
-  .background(Color(white:scheme == .dark ? 0.105:0.97))
+  .background(Color(nsColor:.windowBackgroundColor))
   .clipShape(RoundedRectangle(cornerRadius:12))
   .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(.primary.opacity(0.12)))
   .onChange(of:m.active){_,_ in filter=""}
@@ -159,7 +161,7 @@ struct TerminalPane:View {
    return item
   }
   let records=(m.demo.map{[$0]} ?? [])+Entry.mergeRelay(live,history:m.feed?.entries ?? [])
-  CommandTimeline(records:records,local:true,empty:tr("暂无活动记录","No activity yet"),progress:m.demo==nil ? m.feed?.progress ?? TurnProgress():TurnProgress()).id(m.session?.path ?? m.feed?.url.path ?? m.active?.path ?? "")
+  CommandTimeline(records:records,local:true,empty:tr("暂无活动记录","No activity yet"),progress:m.demo==nil ? m.feed?.progress ?? TurnProgress():TurnProgress(),tokenSource:m.demo==nil ? m.feed.map{.file($0.url)}:nil).id(m.session?.path ?? m.feed?.url.path ?? m.active?.path ?? "")
  }
 }
 
@@ -176,7 +178,7 @@ struct FollowLatest:View {
     .padding(.horizontal,7).frame(height:23)
     .foregroundStyle(active ? Color.secondary:Color.white)
     .background(active ? Color.secondary.opacity(0.1):blue,in:RoundedRectangle(cornerRadius:6))
-  }.buttonStyle(.plain)
+  }.buttonStyle(.plain).accessibilityIdentifier("perch.follow.latest")
    .help(filtered ? tr("清除筛选并跟随最新命令","Clear filters and follow the latest command"):tr("跟随最新命令并滚动到输出末尾","Follow the latest command and scroll to the end"))
  }
 }
@@ -184,6 +186,11 @@ struct CommandTimeline:View {
  @EnvironmentObject var m:Model
  let records:[Entry],local:Bool,empty:String
  var progress=TurnProgress()
+ var tokenSource:TokenSource?
+ var sampleTokens:TokenReport?
+ @AppStorage("perch.tokenizer") private var tokenizer="auto"
+ @StateObject private var reader=TokenReader()
+ private var usage:TokenReport? {sampleTokens ?? reader.report}
  var quietDelay:Duration = .seconds(300)
  @State private var quiet:FlowSummary.OutputWatch?
  @State private var chosenChild:String?
@@ -379,6 +386,7 @@ struct CommandTimeline:View {
       let expanded=disclosure[turn.id] ?? (!q.isEmpty || latest || teamTurn==turn.id || rows.contains{$0.running || $0.id==focused})
       let partial=earlier>0 && turn.id==turns.first?.id && records[records.count-earlier].trace.turn==rows.first?.trace.turn
       header(turn.id,(partial ? tr("部分 · ","Partial · "):"")+turn.title,rows,expanded,0)
+      if let report=usage,let pair=report.turns.last(where:{$0.id==turn.id}) {TokenLine(pair:pair,report:report)}
       if expanded {
        if developer {
         ForEach(turn.groups){group in
@@ -483,6 +491,7 @@ struct CommandTimeline:View {
  private var controls:some View {
   HStack(spacing:9){
    if !developer {
+    Text(tr("活动","Activity")).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary).fixedSize()
     Button{searchOpen.toggle();if !searchOpen {q=""}}label:{Image(systemName:"magnifyingglass")}.help(tr("搜索活动","Search activities"))
     Button{filtersOpen.toggle()}label:{Image(systemName:filtersOpen || kind != nil || risksOnly ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}.help(tr("筛选活动","Filter activities")).accessibilityIdentifier("perch.filters")
     Spacer(minLength:0)
@@ -497,7 +506,7 @@ struct CommandTimeline:View {
     teamTurn=nil;searchOpen=false;filtersOpen=false;if !developer {workflow=false};focus.resume();disclosure=[:];q="";risksOnly=false;kind=nil;reset+=1
    }
    sessionMenu
-  }.padding(.horizontal,8).padding(.vertical,6)
+  }.buttonStyle(.plain).padding(.horizontal,10).padding(.vertical,6)
  }
 
  @ViewBuilder private func results(_ turns:[TraceTurn],_ item:Entry?,earlier:Int)->some View {
@@ -526,12 +535,29 @@ struct CommandTimeline:View {
   let summary=FlowSummary(records,progress:progress,showNotice:compact)
   VStack(spacing:0){
    overview(summary)
+   if let report=usage {
+    if let last=report.turns.last,!records.contains(where:{$0.trace.turn==last.id}) {
+     HStack(spacing:0){
+      Text(tr("本轮","Turn")).font(.caption2).padding(.leading,10)
+      TokenLine(pair:last,report:report)
+     }
+    }
+   }else if tokenSource != nil {
+    if reader.failed {
+     Button(tr("Token 用量不可用 · 重试","Tokens unavailable · Retry")){reader.start(tokenSource)}.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).frame(height:25)
+    }else{Text(tr("正在核对 Token…","Counting tokens…")).font(.caption).foregroundStyle(.secondary).frame(height:25)}
+   }
    controls
    if !developer && searchOpen {TextField(tr("搜索活动","Search activities"),text:$q).textFieldStyle(.roundedBorder).padding(.horizontal,8)}
    if developer || filtersOpen || kind != nil {ActivityFilter(kind:$kind,rows:records)}
    Divider().onChange(of:kind){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
    results(turns,item,earlier:records.count-window.count)
-  }.task(id:summary.watch){
+   Divider()
+   StatusBar(quota:m.quota,remote:m.remote,report:usage)
+  }.onChange(of:tokenSource,initial:true){_,source in reader.start(source)}
+   .onChange(of:tokenizer){_,_ in reader.start(tokenSource)}
+   .onDisappear{reader.stop()}
+   .task(id:summary.watch){
     quiet=nil
     guard let watch=summary.watch else{return}
     do {try await Task.sleep(for:quietDelay)} catch {return}
@@ -551,19 +577,60 @@ struct CommandTimeline:View {
  }
 }
 
-struct DevStatus:View { @ObservedObject var d:Developer;var body:some View {Text(tr("SSH  ·  对话匹配  ","SSH  ·  Chat  ")+d.match)} }
-
-struct MatchBar:View {
+struct WorkspaceTitle:View {
  @EnvironmentObject var m:Model
  @ObservedObject var d:Developer
  var body:some View {
-  HStack(spacing:7){
-   if m.page==4 {Button(tr("‹ 本机","‹ Local")){m.manualHost(false)}.fixedSize().help(tr("手动切换到本机","Switch to local"))}
-   Text(m.autoProject ? d.match : (m.page==4 ? Workspace.hostName:tr("本机","Local"))).lineLimit(1).foregroundStyle(.secondary)
+  let remote=m.page==4
+  let title=remote ? Workspace.hostName:(m.active?.lastPathComponent ?? "Perch")
+  HStack(spacing:6){
+   Image(systemName:remote ? "server.rack":"desktopcomputer").foregroundStyle(.secondary)
+   Text(title).font(.system(size:13,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+   Text(remote ? "SSH":tr("本机","Local")).foregroundStyle(.secondary).font(.caption).fixedSize()
    Spacer(minLength:0)
-   Toggle(tr("自动跟随","Auto-follow"),isOn:Binding(get:{m.autoProject},set:{m.setAutomatic($0)}))
-    .toggleStyle(.switch).controlSize(.small).fixedSize()
-    .help(m.autoProject ? tr("已开启，跟随 Codex 当前对话","On, following the active Codex chat"):tr("已关闭，当前使用手动选择的会话","Off, using the selected session"))
-  }.font(.system(size:11)).padding(.horizontal,12).frame(height:26).padding(.bottom,4)
+  }.frame(maxWidth:.infinity).frame(height:40).overlay {PanelGrip().help(tr("拖动标题栏移动窗口，松开后保持浮窗","Drag the title bar to detach the window"))}
+  Button{m.setAutomatic(!m.autoProject)}label:{
+   Image(systemName:m.autoProject ? "location.fill":"location.slash")
+    .foregroundStyle(m.autoProject ? Color.accentColor:Color.secondary).frame(width:24,height:26)
+  }.help((m.autoProject ? tr("自动跟随 · ","Following · "):tr("手动选择 · ","Manual · "))+d.match)
+   .accessibilityLabel(tr("自动跟随对话","Follow active chat")).accessibilityValue(m.autoProject ? tr("开","On"):tr("关","Off"))
+ }
+}
+
+struct StatusBar:View {
+ @EnvironmentObject var m:Model
+ @ObservedObject var quota:QuotaMonitor
+ @ObservedObject var remote:Connection
+ let report:TokenReport?
+ @State private var usageOpen=false
+ private var git:String {
+  if m.page==4 {
+   let repos=remote.repos
+   guard !repos.isEmpty else{return "SSH · Git"}
+   let name=repos.count==1 ? repos[0].branch:"Git"
+   return name+" · "+String(repos.reduce(0){$0+$1.changes.count})
+  }
+  let rows=m.repos.filter{!$0.branch.isEmpty && ((m.page==1 && m.followingLocal) || $0.url==m.active)}
+  guard !rows.isEmpty else{return tr("本机","Local")}
+  let name=rows.count==1 ? rows[0].branch:tr("\(rows.count) 个仓库","\(rows.count) repos")
+  return name+" · "+String(rows.reduce(0){$0+$1.changes.count})
+ }
+ var body:some View {
+  HStack(spacing:5){
+   Button{usageOpen.toggle()}label:{
+    Label(quota.remaining,systemImage:"chart.bar").fixedSize()
+   }.help(tr("Codex 剩余额度","Codex remaining")).accessibilityIdentifier("perch.quota")
+    .popover(isPresented:$usageOpen){quota.card.padding(8)}
+   if let report {TokenLine(pair:report.session,report:report).layoutPriority(1)}
+   Spacer(minLength:0)
+   Button{m.useTool(4)}label:{
+    HStack(spacing:4){
+     Image(systemName:"arrow.triangle.branch")
+     Text(git).lineLimit(1).truncationMode(.middle)
+    }
+   }.help(git).accessibilityIdentifier("perch.status.git")
+   if m.anyDirty {Circle().fill(.orange).frame(width:6,height:6)}
+  }.font(.system(size:11)).monospacedDigit().buttonStyle(.plain).foregroundStyle(.secondary)
+   .padding(.horizontal,10).frame(height:31)
  }
 }

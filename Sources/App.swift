@@ -15,6 +15,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  let shells=ShellPool()
  // Keep expansion independent of lazy row lifetimes and transient route changes.
  @Published var subtasks=SubtaskSelection()
+ @Published var toolsVisible=false
  @Published var extra=0
  @Published var wide=false
  var jumpLine=0
@@ -403,7 +404,9 @@ struct DocumentPane:View {
   }
   if CommandLine.arguments.contains("--check-quota") {
    do {
-    let rows=try queryQuota()
+    let snapshot=try queryQuota()
+    let rows=snapshot.rows
+    print("Cycle data available=\(snapshot.usage != nil), models=\(snapshot.usage?.models.count ?? 0)")
     print("Codex usage OK, windows=\(rows.count), inRange=\(rows.allSatisfy{(0...100).contains($0.left)})")
     exit(0)
    } catch { print("Codex usage unavailable");exit(1) }

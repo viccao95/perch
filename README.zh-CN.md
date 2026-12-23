@@ -2,28 +2,35 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>一眼看懂 Codex 在做什么、用了什么工具、何时需要你介入。</strong></p>
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.3">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">下载源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
 </p>
 
-Perch 是常驻菜单栏的 macOS 原生侧边栏。切换 Codex 对话时，文件、Git 和工作流会跟随本机或 SSH 项目。展开任意一步，就能核对命令、技能、MCP 调用和子任务的执行记录。
+**Perch 1.2.0** 是贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机和 SSH 对话时，时间线、文件和 Git 变更跟着项目走。即使你正停在一条旧命令上，顶部仍会显示 Codex 当前的操作。
 
-**1.0.0-rc.3 · 源码预发布版**　[下载 RC3 源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.3.zip) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
+[下载 main 分支源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
+
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Perch 1.2.0 模拟演示，查看复测进度、展开工具栏、追踪调用并定位缓存偏差"></p>
+
+演示中的 Orbit 项目、命令、测试结果和用量均为模拟数据。
+
+## 这一轮进行得怎么样？
+
+- **失败修好了吗？** 同一条测试命令重跑时，点顶部提示回看上次失败。Swift 报告测试序号时显示进度。通过后又改了文件，侧栏会提示复测。
+- **Codex 用了什么？** 一行查看技能、MCP 调用和子任务数量。展开时间线，对照请求、终端输出和记录中回传给模型的内容。点「跟随最新」回到现场。
+- **改了哪些文件？** 点右上角四宫格展开文件、搜索、Git、Docker 和交互终端。点底栏分支直接检查变更，收起工具栏后留出更多阅读空间。
+- **用量为什么有差异？** 从底栏分别查看剩余额度和会话用量。点击缓存命中率差值，按对会话偏差的影响找到具体轮次，核对首个请求的间隔与估算依据。
 
 ## 双击安装，原地升级
 
-首次安装只需解压源码并双击 **Install.command**。下次从新版源码再次运行安装器，它会先构建并核对签名，再退出旧版、保留备份并重新启动。已有的 SSH 和项目设置会保留。
-
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="680" alt="双击安装、原地升级、展开合并的文件读取、发现失败和核对复测结果"></p>
-
-演示使用模拟数据。Orbit 项目中，最后一条命令成功了，工作流仍保留此前的文件读取失败。另一次，12 项测试通过后代码又有改动，侧栏提示「最新改动待复测」。点开一步就能对照模型请求、执行输出和回传结果。
+解压源码并双击 **Install.command**。升级时从新版源码目录再次运行安装器。它会先构建并核对签名，再退出旧版、保留备份并重新启动。自定义安装路径请按下方说明指定原应用位置。
 
 ## 首次安装
 
-需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。RC3 从源码构建，没有经 Apple 公证的安装包。
+需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。main 分支提供源码构建方式，没有经 Apple 公证的安装包。
 
 1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
 2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
-3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。基础版本号为 1.0.0，RC3 构建号为 26。
+3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。1.2.0 的构建号为 31。
 
 安装器无需管理员权限，不会修改系统信任设置，也不会自动授权辅助功能或启用 Hook。
 
@@ -52,11 +59,15 @@ bash install.sh --app "$HOME/Tools/Perch.app"
 3. 切到 Codex，打开「工作流」，查看最近一轮的操作。
 4. 如需精确跟随窗口，点「打开设置」，在「隐私与安全性 → 辅助功能」中开启 Perch，返回引导查看状态。也可以跳过，手动选项目。SSH 和实时转发均为可选项，编辑前请核对项目路径。
 
-<p align="center"><img src="Assets/zh-Hans/setup.png" width="500" alt="首次启动引导和可选权限"></p>
+## 如何理解用量
+
+底栏百分比显示 Codex 返回的各周期中最低的剩余比例。周期统计只汇总这台 Mac 上可用的记录。当前对话的统计则来自所在机器，包括 SSH 开发机。
+
+每轮和会话详情分别显示 Codex 记录和 Perch 独立估算。估算在记录所在机器上运行，按模型选择离线词表，比较可见输入的重复前缀。缓存命中已包含在输入中。未知数据以「—」表示。隐藏上下文、压缩和实际缓存保留时间都会影响估算，不能据此推算账单。[计算方法](docs/decisions/0010-token-usage.md)
 
 ## 更新与恢复
 
-候选版不会通过稳定版通道分发。正式版 1.0.0 发布后请手动安装。默认每天向 GitHub 查询一次公开稳定版，不发送对话、文件或 SSH 设置。可关闭自动检查，随时点「检查更新」。若网络异常或 GitHub 限流，可稍后重试或直接查看发布页。
+稳定版通道会跳过预发布版和源码提交。使用 main 分支的用户可通过源码安装器升级。默认每天向 GitHub 查询一次公开稳定版，不发送对话、文件或 SSH 设置。可关闭自动检查，随时点「检查更新」。若网络异常或 GitHub 限流，可稍后重试或直接查看发布页。
 
 确认后才下载。安装前检查版本、SHA-256、应用标识和签名证书。请先保存草稿、结束终端任务。签名不同或无法验证时，应用只提供发布页入口。公开临时签名包需手动处理。本机固定签名用户请继续用原证书和原路径构建，以保留辅助功能授权。
 
@@ -123,4 +134,4 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 
 运行 `python3 -m unittest discover -s Tests -v` 和 `bash Tests/run-swift.sh` 执行测试。运行 `./package.sh` 在 `build/` 目录生成 DMG 和校验文件。GitHub Actions 仅构建测试包，不会自动发布。正式包由维护者在配有 Developer ID 和公证凭据的 Mac 上运行 `./package.sh --public` 生成。公开发行前请核对[发布清单](docs/testing/release.md)。
 
-Perch 是独立开源项目。详见 [MIT 许可证](LICENSE)及内置终端组件 [xterm.js](Sources/Terminal/xterm-LICENSE) 和 [fit 插件](Sources/Terminal/addon-fit-LICENSE) 的许可声明。
+Perch 是独立开源项目。内置词表附有 [tiktoken 许可声明](Assets/tiktoken-LICENSE.txt)。详见 [MIT 许可证](LICENSE)及内置终端组件 [xterm.js](Sources/Terminal/xterm-LICENSE) 和 [fit 插件](Sources/Terminal/addon-fit-LICENSE) 的许可声明。

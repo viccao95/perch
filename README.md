@@ -2,28 +2,35 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>See what Codex is doing, which tools it used, and when to step in.</strong></p>
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.3">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">Download source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
 </p>
 
-Perch is a native macOS sidebar that follows your Codex conversation across local and SSH projects. Keep files, Git changes and Flow in view. Expand a step to inspect commands, skills, MCP calls and subtasks.
+**Perch 1.2.0** is a native macOS sidebar that follows Codex across local and SSH projects. Switch chats and the timeline, files and Git changes follow. Pin an earlier command to inspect its output while the header keeps showing what Codex is doing now.
 
-**1.0.0-rc.3 · Source preview** · [Download RC3 source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.3.zip) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
+[Download main as ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
+
+<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Perch 1.2.0 follows a test retry, opens the tool rail, traces calls and ranks cache gaps"></p>
+
+The Orbit project, commands, test results and usage figures in this demo are simulated.
+
+## How is this turn going?
+
+- **Did the fix work?** During a retry, jump to the previous failure for the same test command. Follow progress when Swift reports a test index. If Codex edits a file after tests pass, Flow flags the need for a retest.
+- **What did Codex use?** Scan skills, MCP calls and subtasks in one row. Expand a step to compare the request, terminal output and recorded return to the model. Choose **Follow latest** to catch up.
+- **What changed?** Click the grid to reveal files, search, Git, Docker and the interactive terminal. Open changes directly from the branch in the footer. Hide the rail for more reading space.
+- **Why do the numbers differ?** Open quota or session tokens from the footer. Click the cache hit-rate gap to rank turns by their impact on the session estimate, then inspect the opening request interval and the reason for the estimate.
 
 ## Double-click to install. Upgrade in place.
 
-Extract the source and open **Install.command**. For a later upgrade, run the installer from the new source folder. It builds and checks the signer before quitting Perch, keeps a backup, then restarts the app with your SSH and project settings intact.
-
-<p align="center"><img src="Assets/en/demo.gif" width="680" alt="Install and upgrade Perch, expand grouped reads, spot an earlier failure and verify a retest"></p>
-
-The demo uses simulated data. In Orbit, Flow keeps a failed read visible after a successful command. When Codex edits code after 12 tests pass, Flow flags the need for a retest. Open a step to compare the model request, execution output and recorded return.
+Extract the source and open **Install.command**. For a later upgrade, run the installer from the new source folder. It builds and checks the signer before quitting Perch, keeps a backup, then restarts the app. For a custom install, specify the original path as described below.
 
 ## First installation
 
-Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. RC3 builds from source and includes no notarized installer.
+Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. The main branch builds from source. The ZIP contains no notarized installer.
 
 1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
 2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
-3. When the build finishes, Perch opens from `~/Applications/Perch.app`. RC3 is build 26 with base version 1.0.0.
+3. When the build finishes, Perch opens from `~/Applications/Perch.app`. Version 1.2.0 is build 31.
 
 The installer needs no administrator privileges. It leaves system trust, Accessibility and hooks unchanged.
 
@@ -52,11 +59,15 @@ Disable any Codex hooks that point into the app. Run `bash uninstall.sh` with th
 3. Switch to Codex and open Flow to see the most recent turn.
 4. For precise tracking, click **Open settings**, enable Perch under **Privacy & Security → Accessibility**, then return to the guide to check access. You can skip this and select projects manually. SSH and live forwarding are optional. Verify the project path before editing.
 
-<p align="center"><img src="Assets/en/setup.png" width="500" alt="First launch guide and optional permissions"></p>
+## Reading the usage numbers
+
+The footer shows the lowest remaining percentage across the quota windows Codex reports. Cycle totals cover available records on this Mac. Session totals follow the selected chat, including chats on an SSH host.
+
+Turn and session details compare Codex records with an independent Perch estimate. The reader runs beside the log, selects an offline vocabulary by model and checks for repeated visible input prefixes. Cached tokens are part of input. A dash means data is unavailable. Hidden context, compaction and actual cache lifetimes can all affect the estimate. Do not use it to calculate billing. [How the estimates work](docs/decisions/0010-token-usage.md)
 
 ## Updates and recovery
 
-The stable channel skips release candidates. Install the final 1.0.0 manually when available. Perch checks GitHub for a public stable release daily by default. The request excludes chats, files and SSH settings. Turn off daily checks or click **Check now** at any time. If offline or rate limited, retry later or visit Releases.
+The stable channel skips prereleases and source commits. To follow main, use the source installer. Perch checks GitHub for a public stable release daily by default. The request excludes chats, files and SSH settings. Turn off daily checks or click **Check now** at any time. If offline or rate limited, retry later or visit Releases.
 
 Confirm before downloading. Perch verifies the version, SHA-256 digest, bundle ID and signing certificate. Save drafts and finish terminal jobs first. If verification fails or the signer differs, only the release page is offered. Public ad hoc builds require manual updates. For locally signed builds, keep the same certificate and path to preserve Accessibility access.
 
@@ -123,4 +134,4 @@ Switching from an ad hoc build can require one new approval. Without a configure
 
 Run `python3 -m unittest discover -s Tests -v` and `bash Tests/run-swift.sh` to test and `./package.sh` to create a DMG and checksum in `build/`. GitHub Actions only builds test artifacts. Maintainers run `./package.sh --public` on a Mac with Developer ID and notarization credentials. Follow the [release checklist](docs/testing/release.md) before publishing.
 
-Perch is an independent project. See the [MIT license](LICENSE) and the bundled [xterm.js](Sources/Terminal/xterm-LICENSE) and [fit addon](Sources/Terminal/addon-fit-LICENSE) notices.
+Perch is an independent project. Bundled tokenizer data includes the [tiktoken license](Assets/tiktoken-LICENSE.txt). See the [MIT license](LICENSE) and the bundled [xterm.js](Sources/Terminal/xterm-LICENSE) and [fit addon](Sources/Terminal/addon-fit-LICENSE) notices.

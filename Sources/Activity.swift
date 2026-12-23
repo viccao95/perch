@@ -421,7 +421,20 @@ struct TurnVerification {
  }
  private var latest=[Check:Entry]()
  private(set) var history=[Entry]()
- private(set) var recovered=false
+ private var previousFailure:Entry?
+ var retryFailure:Entry? {test?.running==true ? previousFailure:nil}
+ var recovered:Bool {test?.status=="0" && previousFailure != nil && !noTests}
+ var testProgress:(step:Int,total:Int)? {
+  guard let test,test.running,test.cmd.hasPrefix("swift test") else{return nil}
+  for line in test.output.suffix(2048).split(whereSeparator:{$0.isNewline}).reversed() {
+   let parts=line.split(separator:" ",maxSplits:2)
+   guard parts.count==3,parts[1]=="Testing",parts[0].first=="[",parts[0].last=="]" else{continue}
+   let pair=parts[0].dropFirst().dropLast().split(separator:"/",omittingEmptySubsequences:false)
+   guard pair.count==2,let step=Int(pair[0]),let total=Int(pair[1]),step>0,step<=total else{return nil}
+   return (step,total)
+  }
+  return nil
+ }
  private var outdated=Set<Check>()
  subscript(_ check:Check)->Entry? {latest[check]}
  var edit:Entry? {self[.edit]}
@@ -490,8 +503,9 @@ struct TurnVerification {
    latest[check]=row
    history.append(row)
   }
-  if let test,test.status=="0",!test.cwd.isEmpty {
-   recovered=history.last(where:{$0.id != test.id && $0.kind == .terminal && $0.cmd==test.cmd && $0.cwd==test.cwd})?.failed==true && !noTests
+  if let test,!test.cwd.isEmpty,
+     let prior=history.last(where:{$0.id != test.id && $0.kind == .terminal && $0.cmd==test.cmd && $0.cwd==test.cwd}),prior.failed {
+   previousFailure=prior
   }
  }
 }

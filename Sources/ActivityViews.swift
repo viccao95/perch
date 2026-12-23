@@ -284,7 +284,14 @@ struct ActivityOverview:View {
   }
  }
  private var heading:String {
-  if showOutcome,let title=checks.title {return title}
+  if !summary.ended,checks.retryFailure != nil,row?.id==checks.test?.id {return tr("正在复测","Rerunning tests")}
+  if showOutcome,let title=checks.title {
+   if !checks.stale,checks.build?.failed != true,checks.commit?.failed != true,
+      let test=checks.test,let count=TurnVerification.count(test),count>0 {
+    return tr("\(count) 项测试通过",count==1 ? "1 test passed":"\(count) tests passed")
+   }
+   return title
+  }
   if summary.ended {
    if summary.phase == .completed,let result=summary.testResult {return result}
    if summary.failed>0 {return tr("有 \(summary.failed) 条失败记录",summary.failed==1 ? "1 failed event":"\(summary.failed) failed events")}
@@ -338,7 +345,7 @@ struct ActivityOverview:View {
       .font(.system(size:11)).foregroundStyle(blue)
     }else if let row {
      let preview=summary.ended ? summary.lastResult:(summary.context.isEmpty || row.kind == .terminal ? row.glance:summary.context)
-     if !preview.isEmpty && preview != subtitle {
+     if !preview.isEmpty && preview != subtitle && !(row.running && checks.testProgress != nil) {
       Text(verbatim:preview).font(.system(size:11)).foregroundStyle(row.failed ? Color.red:Color.secondary).lineLimit(2)
      }
     }
@@ -402,16 +409,15 @@ struct ActivityOverview:View {
    }
   }.font(.system(size:11.5))
  }
- private func resource(_ kind:ActivityKind,_ title:String,_ entries:[(String,Entry)])->some View {
+ private func resource(_ kind:ActivityKind,_ title:String,_ entries:[(String,Entry)],count:Int?=nil)->some View {
   let names=entries.map{$0.0}.joined(separator:"  ·  ")
-  let label=HStack(spacing:5){
-   Image(systemName:kind.icon).foregroundStyle(blue).frame(width:15)
-   Text(title).fontWeight(.medium).foregroundStyle(.secondary).fixedSize()
-   Text(verbatim:names).truncationMode(.tail).foregroundStyle(.primary)
-   Spacer(minLength:0)
-   if entries.count>1 {Text("×\(entries.count)").foregroundStyle(.secondary).fixedSize()}
-   Image(systemName:entries.count>1 ? "chevron.down":"chevron.right").font(.system(size:9)).foregroundStyle(.secondary)
-  }.font(.system(size:11.5)).frame(height:21).contentShape(Rectangle())
+  let label=HStack(spacing:3){
+   Image(systemName:kind.icon).foregroundStyle(blue)
+   Text(title).fontWeight(.medium)
+   Text(String(count ?? entries.count)).foregroundStyle(.secondary).monospacedDigit()
+  }.font(.system(size:11)).lineLimit(1).minimumScaleFactor(0.8)
+   .frame(maxWidth:.infinity,minHeight:24).contentShape(Rectangle())
+   .accessibilityLabel(title+" · "+names)
   return Group{
    if entries.count>1 {
     Menu {
@@ -427,12 +433,12 @@ struct ActivityOverview:View {
    HStack(spacing:5){
     Image(systemName:summary.ended ? "flag":row?.running==true ? "waveform":"clock")
     Text(status).fixedSize()
-    if let row,!summary.ended {Text(row.elapsed).monospacedDigit().lineLimit(1)}
+    if let row,!summary.ended,!row.elapsed.isEmpty {Text(row.elapsed).monospacedDigit().lineLimit(1)}
     Spacer(minLength:0)
     Button{developer.toggle()}label:{
      Label(developer ? tr("开发者","Developer"):tr("时间线","Timeline"),systemImage:developer ? "chevron.left.forwardslash.chevron.right":"list.bullet")
       .padding(.horizontal,7).padding(.vertical,3).background(Color.secondary.opacity(0.11),in:Capsule())
-    }.buttonStyle(.plain).fixedSize().accessibilityIdentifier("perch.mode").help(developer ? tr("切换到时间线","Switch to timeline"):tr("切换到开发者模式","Switch to developer mode"))
+    }.buttonStyle(.plain).foregroundStyle(.secondary).fixedSize().accessibilityIdentifier("perch.mode").help(developer ? tr("切换到时间线","Switch to timeline"):tr("切换到开发者模式","Switch to developer mode"))
    }.font(.system(size:11,weight:.medium)).foregroundStyle(tint)
    if developer {
     if let row {
@@ -441,6 +447,19 @@ struct ActivityOverview:View {
     }
    } else {
     card
+    if !summary.ended,let test=checks.test,test.id==row?.id,test.running {
+     if let progress=checks.testProgress {
+      HStack {
+       ProgressView(value:Double(progress.step),total:Double(progress.total)).progressViewStyle(.linear)
+       Text("\(progress.step) / \(progress.total)").monospacedDigit().font(.caption)
+      }.accessibilityIdentifier("perch.test.progress")
+     }
+     if let failed=checks.retryFailure {
+      Button{inspect(failed)}label:{
+       Label(tr("上次测试失败，查看记录","Previous test failed · Inspect"),systemImage:"exclamationmark.triangle")
+      }.buttonStyle(.plain).foregroundStyle(.orange).accessibilityIdentifier("perch.test.retry")
+     }
+    }
     if hasChecks && (panel != 0 || !showOutcome && (checks.edit != nil || summary.ended)) {verification}
     if showOutcome && summary.failed>0,let failed=summary.failures.first {
      Button{panel=0;inspect(failed)}label:{
@@ -449,18 +468,20 @@ struct ActivityOverview:View {
     }
     if !summary.skills.isEmpty || !summary.agents.isEmpty || !summary.servers.isEmpty {
      Divider().padding(.vertical,3)
-     resource(.skill,"Skill",summary.skills.map{($0.cmd+" · "+($0.skill?.status ?? ""),$0)})
-     resource(.mcp,"MCP",summary.servers.map{($0.name+" ×"+String($0.count),$0.row)})
-     resource(.agent,tr("子任务","Agents"),summary.agents.map{agent in
+     HStack(spacing:4){
+      resource(.skill,"Skill",summary.skills.map{($0.cmd+" · "+($0.skill?.status ?? ""),$0)})
+      resource(.mcp,"MCP",summary.servers.map{($0.name+" ×"+String($0.count),$0.row)},count:summary.servers.reduce(0){$0+$1.count})
+      resource(.agent,tr("子任务","Agents"),summary.agents.map{agent in
       let state=["started":tr("已启动","Started"),"completed":tr("已完成","Completed"),"interacted":tr("交互","Updated")][agent.row.childEvent ?? ""] ?? agent.row.actionTitle
       return (agent.name+" · "+state,agent.row)
      })
+     }
     }
    }
   }.onChange(of:row?.trace.turn){_,_ in panel=0}
    .onChange(of:developer){_,_ in panel=0}
    .lineLimit(1).padding(.horizontal,11).padding(.vertical,6)
-   .background(LinearGradient(colors:[tint.opacity(0.1),tint.opacity(0.025)],startPoint:.topLeading,endPoint:.bottomTrailing))
+   .overlay(alignment:.bottom){Divider()}
  }
 }
 
@@ -488,9 +509,7 @@ struct ActivityLine:View {
  private var failed:Bool {row.failed || anyFailed}
  private var icon:String {
   if failed {return "exclamationmark.circle.fill"}
-  if row.running {return "record.circle.fill"}
-  if row.kind == .skill || row.status=="recorded" {return row.kind.icon}
-  return "checkmark.circle.fill"
+  return row.kind.icon
  }
  var body:some View {
   HStack(spacing:7){
@@ -500,13 +519,13 @@ struct ActivityLine:View {
     VStack(spacing:2){
      Rectangle().fill(Color.secondary.opacity(0.25)).frame(width:1,height:5)
      Image(systemName:icon).font(.system(size:14))
-      .foregroundStyle(failed ? Color.red:row.running ? blue:icon=="checkmark.circle.fill" ? Color.green:Color.secondary)
+      .foregroundStyle(failed ? Color.red:row.running ? blue:Color.secondary)
      Rectangle().fill(Color.secondary.opacity(0.25)).frame(width:1)
     }.frame(width:16)
    }
    VStack(alignment:.leading,spacing:3){
     HStack(spacing:4){
-     if pinned {Image(systemName:"pin.fill").foregroundStyle(blue)} else if selected {Image(systemName:"chevron.right").foregroundStyle(blue)}
+     if pinned {Image(systemName:"pin.fill").foregroundStyle(blue)}
      if let risk=row.risk {Image(systemName:risk.symbol).foregroundStyle(risk.tint).help(risk.summary)}
      Text(verbatim:title)
       .font(.system(size:developer ? 11.5:12.5,weight:.medium,design:developer ? .monospaced:.default))
@@ -516,14 +535,17 @@ struct ActivityLine:View {
       Text("×\(count)").foregroundStyle(blue)
       Image(systemName:open ? "chevron.down":"chevron.right")
      }else {
-      Text(row.running ? "LIVE":failed ? row.resultLabel:row.elapsed).foregroundStyle(failed ? Color.red:row.running ? blue:Color.secondary)
+      if developer || row.running || failed {
+       Text(row.running ? "LIVE":failed ? row.resultLabel:row.elapsed).foregroundStyle(failed ? Color.red:row.running ? blue:Color.secondary)
+      } else {
+       Image(systemName:pinned ? "chevron.down":"chevron.right").foregroundStyle(.secondary).help(row.elapsed)
+      }
      }
     }.font(.system(size:10)).monospacedDigit()
     HStack(spacing:4){
      if developer || repeated {
       Text(verbatim:[row.time,row.kind.label,"#"+row.shortID].filter{!$0.isEmpty}.joined(separator:" · ")).monospacedDigit()
      } else {
-      Image(systemName:row.kind.icon)
       Text(verbatim:source).truncationMode(.middle)
      }
     }.font(.system(size:11)).foregroundStyle(.secondary)

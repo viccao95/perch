@@ -21,8 +21,9 @@ struct QuotaWindow: Decodable {
         return f.string(from: Date(timeIntervalSince1970:t))
     }
 }
-struct QuotaLimits: Decodable { let primary,secondary: QuotaWindow? }
+struct QuotaLimits: Decodable { let primary,secondary: QuotaWindow?; let planType:String? }
 struct QuotaReply: Decodable {
+    let accountId:String?
     func windows() throws -> [QuotaWindow] {
         guard let limits = rateLimitsByLimitId?["codex"] ?? rateLimits else { throw QuotaIssue.failed }
         let rows = [limits.primary, limits.secondary].compactMap { $0 }
@@ -33,7 +34,75 @@ struct QuotaReply: Decodable {
     let rateLimitsByLimitId: [String:QuotaLimits]?
 }
 enum QuotaIssue: Error { case missing, failed }
-func queryQuota() throws -> [QuotaWindow] {
+struct CacheBreakdown:View {
+    let input:Int
+    let cached:Int?
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack {
+                Text(tr("输入缓存命中率","Cached share of input"))
+                Spacer()
+                if let cached,input>0,(0...input).contains(cached) {
+                    Text(String(format:"%.1f%%",100*Double(cached)/Double(input))).fontWeight(.semibold)
+                } else { Text("—") }
+            }
+            if let cached,input>=0,(0...input).contains(cached) {
+                GeometryReader { box in
+                    Capsule().fill(Color.secondary.opacity(0.17)).overlay(alignment:.leading) {
+                        Capsule().fill(Color.teal).frame(width:box.size.width * CGFloat(cached) / CGFloat(max(1,input)))
+                    }
+                }.frame(height:4)
+                HStack {
+                    Text(tr("命中 ","Cached ")+cached.formatted())
+                    Spacer(minLength:4)
+                    Text(tr("未命中 ","Uncached ")+(input-cached).formatted())
+                }.foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            }
+        }.font(.system(size:11)).monospacedDigit()
+    }
+}
+
+struct CycleUsage: Decodable {
+    var cached:Int? = nil
+    let input, output: Int
+    let models: [String:Int]
+    let partial: Bool
+    var total: Int { input + output }
+
+    static func read(_ account:String?, _ user:String?, _ window:QuotaWindow?) throws -> CycleUsage? {
+        guard let account, let user, let duration=window?.windowDurationMins, duration>0,
+              let end=window?.resetsAt, end>Date().timeIntervalSince1970,
+              let script=Bundle.main.url(forResource:"cycle",withExtension:"py") else {return nil}
+        let p=Process(), input=Pipe(), output=Pipe()
+        p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+        p.arguments=["-I","-B",script.path]
+        p.standardInput=input; p.standardOutput=output; p.standardError=FileHandle.nullDevice
+        let params:[String:Any]=["account":account,"user":user,"start":end-Double(duration)*60,"end":end]
+        let data=try JSONSerialization.data(withJSONObject:params)
+        try p.run()
+        let timeout=DispatchWorkItem {if p.isRunning {p.terminate()}}
+        DispatchQueue.global().asyncAfter(deadline:.now()+20,execute:timeout)
+        defer {timeout.cancel();try? input.fileHandleForWriting.close()}
+        try input.fileHandleForWriting.write(contentsOf:data)
+        try input.fileHandleForWriting.close()
+        let bytes=output.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus==0 else{return nil}
+        let result=try JSONDecoder().decode(Self.self,from:bytes)
+        guard result.input>=0,result.output>=0,result.input<=Int.max-result.output,!result.models.isEmpty else{return nil}
+        return result
+    }
+}
+struct QuotaSnapshot {
+    let rows:[QuotaWindow]
+    let plan:String?
+    let usage:CycleUsage?
+}
+func longestWindow(_ rows:[QuotaWindow])->QuotaWindow? {
+    rows.filter{$0.resetsAt != nil && ($0.windowDurationMins ?? 0)>0}
+        .max{($0.windowDurationMins ?? 0)<($1.windowDurationMins ?? 0)}
+}
+func queryQuota() throws -> QuotaSnapshot {
     let candidates = [
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         "/Applications/Codex.app/Contents/Resources/codex",
@@ -60,6 +129,7 @@ func queryQuota() throws -> [QuotaWindow] {
         try input.fileHandleForWriting.write(contentsOf:Data((line+"\n").utf8))
     }
     try send(#"{"method":"initialize","id":1,"params":{"clientInfo":{"name":"perch","version":"1.0"}}}"#)
+    var user:String?
     var buf = Data()
     while true {
         let chunk = output.fileHandleForReading.availableData
@@ -70,22 +140,32 @@ func queryQuota() throws -> [QuotaWindow] {
             buf.removeSubrange(...i)
             guard let obj = (try? JSONSerialization.jsonObject(with:line)) as? [String:Any],
                   let id = obj["id"] as? Int else { continue }
+            if id == 3 {
+                user = (obj["result"] as? [String:Any])?["userId"] as? String
+                try send(#"{"method":"account/rateLimits/read","id":2}"#)
+                continue
+            }
             guard let result = obj["result"] as? [String:Any] else { throw QuotaIssue.failed }
             if id == 1 {
                 try send(#"{"method":"initialized","params":{}}"#)
-                try send(#"{"method":"account/rateLimits/read","id":2}"#)
+                try send(#"{"method":"account/read","id":3,"params":{"refreshToken":false}}"#)
             } else if id == 2 {
                 let r = try JSONDecoder().decode(QuotaReply.self,from:JSONSerialization.data(withJSONObject:result))
-                return try r.windows()
+                let rows=try r.windows()
+                let usage=try? CycleUsage.read(r.accountId,user,longestWindow(rows))
+                let plan=r.rateLimitsByLimitId?["codex"]?.planType ?? r.rateLimits?.planType
+                return QuotaSnapshot(rows:rows,plan:plan,usage:usage)
             }
         }
     }
 }
-final class QuotaMonitor: NSObject {
+final class QuotaMonitor: NSObject, ObservableObject {
     private weak var item: NSStatusItem?
     private weak var usageView: NSHostingView<QuotaCard>?
     private weak var refreshItem: NSMenuItem?
-    private var card: QuotaCard { QuotaCard(rows: rows, last: last, error: errorText, busy: busy) }
+    private var plan:String?
+    private var cycle:CycleUsage?
+    var card: QuotaCard { QuotaCard(rows: rows, last: last, error: errorText, busy: busy,plan:plan,cycle:cycle) }
     private var refreshTitle: String {
         busy ? tr("正在刷新…","Refreshing…") : tr("立即刷新额度","Refresh usage")
     }
@@ -122,18 +202,25 @@ final class QuotaMonitor: NSObject {
             DispatchQueue.main.async {
                 self.busy = false
                 switch result {
-                case .success(let rows):
-                    self.rows = rows
+                case .success(let snapshot):
+                    self.rows = snapshot.rows
+                    self.cycle = snapshot.usage
+                    self.plan = snapshot.plan
                     self.last = Date()
                     self.errorText = nil
                 case .failure(let error):
+                    self.cycle=nil;self.plan=nil
                     self.errorText = error as? QuotaIssue == .missing ? tr("未找到 Codex CLI","Codex CLI not found") : tr("刷新失败，请检查网络和登录状态","Check your connection and Codex sign-in")
                 }
                 self.render()
             }
         }
     }
+    var remaining:String {
+        errorText != nil ? "!" : rows.map(\.left).min().map { "\($0)%" } ?? (busy ? "…" : "—")
+    }
     private func render() {
+        objectWillChange.send()
         if let usageView {
             usageView.rootView = card
             usageView.frame.size = usageView.fittingSize
@@ -177,7 +264,23 @@ final class QuotaMonitor: NSObject {
         menu.addItem(withTitle: tr("查看用量面板","Open usage dashboard"), action:#selector(dashboard), keyEquivalent:"").target = self
         menu.addItem(.separator())
     }
+    @objc private func chooseTokenizer(_ item:NSMenuItem) {
+        guard let value=item.representedObject as? String else{return}
+        UserDefaults.standard.set(value,forKey:"perch.tokenizer")
+        item.menu?.items.forEach{$0.state = $0 === item ? .on:.off}
+    }
     func addSettings(to menu: NSMenu) {
+        let selector=menu.addItem(withTitle:tr("本地估算词表","Token estimator"),action:nil,keyEquivalent:"")
+        let choices=NSMenu()
+        selector.submenu=choices
+        let current=UserDefaults.standard.string(forKey:"perch.tokenizer") ?? "auto"
+        for mode in ["auto","o200k","cl100k"] {
+            let title=mode=="auto" ? tr("按模型自动选择","Automatic by model"):mode+"_base"
+            let option=choices.addItem(withTitle:title,action:#selector(chooseTokenizer(_:)),keyEquivalent:"")
+            option.representedObject=mode
+            option.target=self
+            option.state = mode==current ? .on:.off
+        }
         let percent = menu.addItem(withTitle: tr("菜单栏显示剩余百分比","Show remaining % in menu bar"), action:#selector(togglePercent), keyEquivalent:"")
         percent.target = self
         percent.state = showPercent ? .on : .off
@@ -192,6 +295,52 @@ struct QuotaCard: View {
     let last: Date?
     let error: String?
     let busy: Bool
+    var plan:String?
+    var cycle:CycleUsage?
+    private func compact(_ n:Int)->String {
+        if n>=1000000 {return String(format:"%.2fM",Double(n)/1000000)}
+        if n>=1000 {return String(format:"%.1fK",Double(n)/1000)}
+        return String(n)
+    }
+    @ViewBuilder private var breakdown:some View {
+        if let window=longestWindow(rows),error==nil {
+            Divider()
+            HStack {
+                Text(tr("本机 · ","This Mac · ")+window.label)
+                Spacer()
+                if let cycle {
+                    Text(cycle.total.formatted()+" tokens").fontWeight(.semibold)
+                } else {
+                    Text(tr("暂无用量记录","No records")).foregroundStyle(.secondary)
+                }
+            }.lineLimit(1).minimumScaleFactor(0.84)
+            if let cycle {
+                HStack {
+                    Text(tr("输入 ","Input ")+compact(cycle.input))
+                    Spacer()
+                    Text(tr("输出 ","Output ")+compact(cycle.output))
+                }.font(.system(size:11)).foregroundStyle(.secondary)
+                CacheBreakdown(input:cycle.input,cached:cycle.cached)
+                let ranked=cycle.models.keys.sorted{cycle.models[$0,default:0]>cycle.models[$1,default:0]}
+                ForEach(Array(ranked.prefix(4)),id:\.self){name in
+                    HStack {
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(compact(cycle.models[name,default:0]))
+                    }.font(.system(size:12))
+                }
+                if ranked.count>4 {
+                    HStack {
+                        Text(tr("其他模型","Other models"))
+                        Spacer()
+                        Text(compact(ranked.dropFirst(4).reduce(0){$0+cycle.models[$1,default:0]}))
+                    }.font(.system(size:12))
+                }
+                Text(cycle.partial ? tr("记录不完整 · 仅供参考","Partial records · for reference") : tr("仅统计本机记录，非套餐扣费量","Local records only · not billed usage"))
+                    .font(.system(size:11)).foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private func updated(_ date: Date) -> String {
         let formatter = DateFormatter()
@@ -203,7 +352,7 @@ struct QuotaCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(tr("Codex · 账户额度","Codex usage")).fontWeight(.semibold)
+                Text(plan.map{"Codex · "+$0.capitalized} ?? tr("Codex · 账户额度","Codex usage")).fontWeight(.semibold).lineLimit(1)
                 Spacer()
                 if busy {
                     Text(tr("正在刷新…","Refreshing…")).foregroundStyle(.secondary)
@@ -235,6 +384,7 @@ struct QuotaCard: View {
                     Text(tr("重置时间  ","Resets  ") + row.reset).foregroundStyle(.secondary).font(.system(size:11))
                 }
             }
+            breakdown
             if rows.count > 1 {
                 Text(tr("菜单栏取各周期最低剩余比例","Menu bar shows the lowest remaining %")).font(.system(size:11)).foregroundStyle(.secondary)
             }

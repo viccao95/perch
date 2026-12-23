@@ -4,6 +4,18 @@ import Foundation
   func attempt(_ id:String,_ status:String,_ turn:String="latest",_ cmd:String="swift test")->Entry {
    Entry(id:id,time:"",cmd:cmd,output:"",cwd:"/demo",status:status,elapsed:"",trace:Trace(turn:turn))
   }
+  var retest=attempt("retest","LIVE")
+  retest.output="[8/12] Testing Orbit.CacheTests/testWindow"
+  let running=TurnVerification([retest,attempt("first","1")])
+  precondition(running.retryFailure?.id=="first" && running.testProgress?.step==8 && running.testProgress?.total==12)
+  precondition(TurnVerification([retest,attempt("other","1","latest","npm test")]).retryFailure==nil)
+  for output in ["[8/12] Compiling Swift","[20/12] Testing Case","[0/0] Testing Case","Tests are running"] {
+   retest.output=output
+   precondition(TurnVerification([retest]).testProgress==nil)
+  }
+  retest.status="0";retest.output="12 tests passed"
+  let passed=TurnVerification([retest,attempt("first","1")])
+  precondition(passed.testProgress==nil && passed.retryFailure==nil && passed.recovered)
   let reads=(1...4).map{attempt("read\($0)","0","latest","cat Sources/File\($0).swift")}
   let readBatch=ActivityBatch.make(reads,compact:true)
   precondition(readBatch.count==1 && readBatch[0].children.map(\.id)==reads.map(\.id))

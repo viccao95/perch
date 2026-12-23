@@ -395,31 +395,28 @@ struct DevPane:View {
    if d.match==tr("匹配中","Matching") || d.match==tr("索引更新中","Updating index") {Spacer();ProgressView(tr("正在切换项目…","Switching projects…"));Spacer()}else if d.section==0 {terminal}
    else if d.section==1 {files}
    else {RemotePane(c:m.remote)}
-  }.padding(.horizontal,8).padding(.top,7)
+   if d.section != 0 {Divider();StatusBar(quota:m.quota,remote:m.remote,report:nil)}
+  }.padding(.horizontal,d.section==0 ? 0:8).padding(.top,7)
   .onAppear{if d.sessions.isEmpty && d.match != tr("匹配中","Matching") {d.index{_ in}};m.position()}
   .onChange(of:d.section){_,s in if s==1 && d.nodes.isEmpty && d.file.isEmpty {d.transfer("list",d.dir)};m.position()}
   .onChange(of:d.file){_,_ in m.position()}
  }
  var terminal:some View {
 
-  return VStack(alignment:.leading,spacing:8){
-   HStack{
+  return VStack(alignment:.leading,spacing:0){
+   HStack(spacing:6){
     Menu{
+     if let s=d.chosen {Button(tr("复制会话编号 · ","Copy session ID · ")+String(s.id.suffix(6))){copyText(s.id)}}
+     Button(tr("刷新远程会话","Refresh remote sessions")){d.index{_ in}}
+     Divider()
      ForEach(d.sessions){s in Button(String(s.title.prefix(35))+" · "+String(s.id.suffix(6))){m.setAutomatic(false);d.match=tr("手动选择","Manual");m.attachProject(s,section:0)}}
     }label:{Text(d.chosen?.title ?? tr("选择开发机对话","Select remote chat")).lineLimit(1)}.menuStyle(.borderlessButton)
-    Button{d.index{_ in}}label:{Image(systemName:"arrow.clockwise")}.help(tr("刷新远程会话","Refresh remote sessions"))
-   }
-   if let s=d.chosen {
-    Text(tr("会话 · ","Session · ")+String(s.id.suffix(6))).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-   }
-   HStack{
-    Text(d.stream).foregroundStyle(d.stream.hasPrefix("LIVE") ? Color.green:.secondary)
-    Spacer()
+    Text(d.stream).lineLimit(1).foregroundStyle(d.stream.hasPrefix("LIVE") ? Color.green:.secondary).help(d.stream)
     if d.watch != nil || d.stream.contains(tr("重试","retry")) {Button(tr("停止","Stop")){d.stop()}}
     else if let s=d.chosen {Button(tr("重连","Reconnect")){d.listen(s)}}
-   }
+   }.font(.caption).padding(.horizontal,10).padding(.bottom,6)
    Divider()
-   CommandTimeline(records:d.timeline,local:false,empty:tr("选择开发机对话查看活动。实时终端需信任远程 Hook。","Select a remote chat to view activity. Live terminal output requires a trusted hook."),progress:d.progress)
+   CommandTimeline(records:d.timeline,local:false,empty:tr("选择开发机对话查看活动。实时终端需信任远程 Hook。","Select a remote chat to view activity. Live terminal output requires a trusted hook."),progress:d.progress,tokenSource:d.watch == nil ? nil:d.chosen.map{.ssh($0.id)})
     .id(d.chosen?.id ?? "")
   }
  }
