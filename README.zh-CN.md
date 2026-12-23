@@ -2,12 +2,12 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>一眼看懂 Codex 在做什么、用了什么工具、何时需要你介入。</strong></p>
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.2">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.3">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
 </p>
 
 Perch 是常驻菜单栏的 macOS 原生侧边栏。切换 Codex 对话时，文件、Git 和工作流会跟随本机或 SSH 项目。展开任意一步，就能核对命令、技能、MCP 调用和子任务的执行记录。
 
-**1.0.0-rc.2 · 源码预发布版**　[下载 RC2 源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.2.zip) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
+**1.0.0-rc.3 · 源码预发布版**　[下载 RC3 源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.3.zip) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
 
 ## 双击安装，原地升级
 
@@ -19,11 +19,11 @@ Perch 是常驻菜单栏的 macOS 原生侧边栏。切换 Codex 对话时，文
 
 ## 首次安装
 
-需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。RC2 从源码构建，没有经 Apple 公证的安装包。
+需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。RC3 从源码构建，没有经 Apple 公证的安装包。
 
 1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
 2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
-3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。基础版本号为 1.0.0，RC2 构建号为 25。
+3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。基础版本号为 1.0.0，RC3 构建号为 26。
 
 安装器无需管理员权限，不会修改系统信任设置，也不会自动授权辅助功能或启用 Hook。
 

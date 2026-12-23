@@ -28,7 +28,7 @@ for lang in ["en","zh-Hans"] {
    style.lineSpacing=5
    (s as NSString).draw(with:NSRect(x:38,y:y,width:302,height:140),options:.usesLineFragmentOrigin,attributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:style])
   }
-  label(zh ? "Perch   /   模拟演示    ·    RC 2":"Perch   /   Demo    ·    RC 2",350,18,.bold,accent)
+  label(zh ? "Perch   /   模拟演示    ·    RC 3":"Perch   /   Demo    ·    RC 3",350,18,.bold,accent)
   label("0"+String(i+1)+"    /    0"+String(frames.count),245,14,.semibold,accent)
   label(zh ? f.3:f.1,207,30,.bold,ink)
   label(zh ? f.4:f.2,147,18,.regular,ink)

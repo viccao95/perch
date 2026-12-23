@@ -443,77 +443,94 @@ struct CommandTimeline:View {
      }.font(.system(size:11.5)).padding(8).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
     }.buttonStyle(.plain).padding(.horizontal,7).padding(.top,4).accessibilityIdentifier("perch.notice")
  }
+
+ @ViewBuilder private func overview(_ summary:FlowSummary)->some View {
+  ActivityOverview(inspect:{row in
+   reveal(row,asFailure:summary.ended && summary.failures.contains{$0.id==row.id})
+  },summary:summary,developer:$developer,pinned:focus.pinned)
+   .onChange(of:developer){_,_ in teamTurn=nil;disclosure=[:];reset+=1}
+  if compact,summary.ended,let index=summary.failures.firstIndex(where:{$0.id==focus.pinned}) {
+   HStack(spacing:10){
+    Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.red)
+    Text("\(tr("失败记录","Failure"))  \(summary.failed-index) / \(summary.failed)").monospacedDigit()
+    Spacer()
+    Button{if index+1<summary.failed {reveal(summary.failures[index+1],asFailure:true)}}label:{
+     Image(systemName:"chevron.up").frame(width:24,height:20)
+    }.disabled(index+1>=summary.failed).help(tr("上一条失败记录","Previous failure")).accessibilityIdentifier("perch.failure.previous")
+    Button{if index>0 {reveal(summary.failures[index-1],asFailure:true)}}label:{
+     Image(systemName:"chevron.down").frame(width:24,height:20)
+    }.disabled(index==0).help(tr("下一条失败记录","Next failure")).accessibilityIdentifier("perch.failure.next")
+   }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).padding(.vertical,4).background(Color.red.opacity(0.06))
+  }else if compact,let notice=summary.notice {
+   noticeButton(notice)
+  }else if compact,let watch=summary.watch,watch==quiet,let row=summary.current {
+   noticeButton(.init(row:row,title:tr("可见输出 5 分钟未变化","Visible output unchanged for 5 min"),informational:true))
+  }
+ }
+
+ @ViewBuilder private var sessionMenu:some View {
+  if local {Menu{
+   Button(tr("测试实时输出（4 秒）","Test live output (4s)")){focus.resume();q="";risksOnly=false;kind=nil;m.testStream()}.disabled(m.demoRunning || m.active==nil)
+   if m.demo != nil {Button(tr("清除测试记录","Clear test history")){m.demo=nil}}
+   Button(tr("启用项目实时追踪…","Enable live tracking…")){m.setup(true)}
+   Button(tr("移除项目实时追踪…","Remove live tracking…")){m.setup(false)}
+   Divider()
+   Button(tr("跟随最近会话","Follow recent session")){m.setAutomatic(false);m.session=nil;focus.resume()}
+   ForEach(m.feeds,id:\.url){f in Button("\(f.task.prefix(22)) · \(f.url.lastPathComponent.suffix(10))"){m.setAutomatic(false);m.session=f.url;focus.resume()}}
+  }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()}
+ }
+
+ private var controls:some View {
+  HStack(spacing:9){
+   if !developer {
+    Button{searchOpen.toggle();if !searchOpen {q=""}}label:{Image(systemName:"magnifyingglass")}.help(tr("搜索活动","Search activities"))
+    Button{filtersOpen.toggle()}label:{Image(systemName:filtersOpen || kind != nil || risksOnly ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}.help(tr("筛选活动","Filter activities")).accessibilityIdentifier("perch.filters")
+    Spacer(minLength:0)
+   }
+   if developer {TextField(tr("搜索","Search"),text:$q).textFieldStyle(.roundedBorder).help(tr("搜索任务、工具、输入输出或 ID","Find task, tool, input, output or ID"))}
+   if developer || filtersOpen || risksOnly {Button{teamTurn=nil;risksOnly.toggle();focus.resume();disclosure=[:];reset+=1}label:{
+    Image(systemName:risksOnly ? "exclamationmark.triangle.fill":"exclamationmark.triangle")
+     .foregroundStyle(risksOnly ? Color.orange:Color.secondary)
+     .frame(width:22,height:22).contentShape(Rectangle())
+   }.buttonStyle(.plain).help(risksOnly ? tr("显示所有命令","Show all commands"):tr("只看风险活动","Show flagged activities only"))}
+   FollowLatest(active:focus.automatic && teamTurn==nil && q.isEmpty && !risksOnly && kind==nil,filtered:!q.isEmpty || risksOnly || kind != nil){
+    teamTurn=nil;searchOpen=false;filtersOpen=false;if !developer {workflow=false};focus.resume();disclosure=[:];q="";risksOnly=false;kind=nil;reset+=1
+   }
+   sessionMenu
+  }.padding(.horizontal,8).padding(.vertical,6)
+ }
+
+ @ViewBuilder private func results(_ turns:[TraceTurn],_ item:Entry?,earlier:Int)->some View {
+  if !developer && kind == .agent && q.isEmpty && !risksOnly {
+   ScrollView{AgentBranch(branches:[],dev:m.dev).padding(6)}
+  }else if let e=item {
+   if !developer {tree(turns,teamTurn==nil ? e.id:nil,earlier:earlier).id(kind).font(.system(size:12))} else {
+   GeometryReader{g in
+    VStack(spacing:0){
+     tree(turns,e.id).id(kind).font(.system(size:12)).frame(height:g.size.height*((workflow || e.skill != nil) ? 0.23:0.58))
+     Divider()
+     inspect(e)
+    }.font(.system(size:11,design:.monospaced))
+   }
+   }
+  }else {Spacer();Text(risksOnly ? tr("没有匹配的风险活动","No matching flagged activities") : q.isEmpty && kind==nil ? empty:tr("没有匹配的活动","No matching activities")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding();Spacer()}
+ }
+
  var body:some View {
   let window=compact && teamTurn==nil ? ActivityPresentation.recent(records,limit:limit,pinned:focus.pinned):records
   let presented=compact ? ActivityPresentation.linear(window,pinned:focus.pinned):records
   let filtered=ActivityPresentation.ofKind(kind,in:risksOnly ? presented.filter{$0.risk != nil}:presented)
   let turns=TraceTurn.make(filtered,query:q,groupSteps:developer)
-  let rows=q.isEmpty ? filtered:Array(turns.flatMap{$0.groups}.flatMap{$0.entries}.reversed())
+  let rows:[Entry]=q.isEmpty ? filtered:Array(turns.flatMap{$0.groups}.flatMap{$0.entries}.reversed())
   let item=focus.current(rows,preferRunning:false)
   let summary=FlowSummary(records,progress:progress,showNotice:compact)
   VStack(spacing:0){
-   ActivityOverview(inspect:{row in
-    reveal(row,asFailure:summary.ended && summary.failures.contains{$0.id==row.id})
-   },summary:summary,developer:$developer,pinned:focus.pinned)
-    .onChange(of:developer){_,_ in teamTurn=nil;disclosure=[:];reset+=1}
-   if compact,summary.ended,let index=summary.failures.firstIndex(where:{$0.id==focus.pinned}) {
-    HStack(spacing:10){
-     Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.red)
-     Text(tr("失败记录","Failure")+"  "+String(summary.failed-index)+" / "+String(summary.failed)).monospacedDigit()
-     Spacer()
-     Button{if index+1<summary.failed {reveal(summary.failures[index+1],asFailure:true)}}label:{
-      Image(systemName:"chevron.up").frame(width:24,height:20)
-     }.disabled(index+1>=summary.failed).help(tr("上一条失败记录","Previous failure")).accessibilityIdentifier("perch.failure.previous")
-     Button{if index>0 {reveal(summary.failures[index-1],asFailure:true)}}label:{
-      Image(systemName:"chevron.down").frame(width:24,height:20)
-     }.disabled(index==0).help(tr("下一条失败记录","Next failure")).accessibilityIdentifier("perch.failure.next")
-    }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).padding(.vertical,4).background(Color.red.opacity(0.06))
-   }else if compact,let notice=summary.notice {
-    noticeButton(notice)
-   }else if compact,let watch=summary.watch,watch==quiet,let row=summary.current {
-    noticeButton(.init(row:row,title:tr("可见输出 5 分钟未变化","Visible output unchanged for 5 min"),informational:true))
-   }
-   HStack(spacing:9){
-    if !developer {
-     Button{searchOpen.toggle();if !searchOpen {q=""}}label:{Image(systemName:"magnifyingglass")}.help(tr("搜索活动","Search activities"))
-     Button{filtersOpen.toggle()}label:{Image(systemName:filtersOpen || kind != nil || risksOnly ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}.help(tr("筛选活动","Filter activities")).accessibilityIdentifier("perch.filters")
-     Spacer(minLength:0)
-    }
-    if developer {TextField(tr("搜索","Search"),text:$q).textFieldStyle(.roundedBorder).help(tr("搜索任务、工具、输入输出或 ID","Find task, tool, input, output or ID"))}
-    if developer || filtersOpen || risksOnly {Button{teamTurn=nil;risksOnly.toggle();focus.resume();disclosure=[:];reset+=1}label:{
-     Image(systemName:risksOnly ? "exclamationmark.triangle.fill":"exclamationmark.triangle")
-      .foregroundStyle(risksOnly ? Color.orange:Color.secondary)
-      .frame(width:22,height:22).contentShape(Rectangle())
-    }.buttonStyle(.plain).help(risksOnly ? tr("显示所有命令","Show all commands"):tr("只看风险活动","Show flagged activities only"))}
-    FollowLatest(active:focus.automatic && teamTurn==nil && q.isEmpty && !risksOnly && kind==nil,filtered:!q.isEmpty || risksOnly || kind != nil){
-     teamTurn=nil;searchOpen=false;filtersOpen=false;if !developer {workflow=false};focus.resume();disclosure=[:];q="";risksOnly=false;kind=nil;reset+=1
-    }
-    if local {Menu{
-     Button(tr("测试实时输出（4 秒）","Test live output (4s)")){focus.resume();q="";risksOnly=false;kind=nil;m.testStream()}.disabled(m.demoRunning || m.active==nil)
-     if m.demo != nil {Button(tr("清除测试记录","Clear test history")){m.demo=nil}}
-     Button(tr("启用项目实时追踪…","Enable live tracking…")){m.setup(true)}
-     Button(tr("移除项目实时追踪…","Remove live tracking…")){m.setup(false)}
-     Divider()
-     Button(tr("跟随最近会话","Follow recent session")){m.setAutomatic(false);m.session=nil;focus.resume()}
-     ForEach(m.feeds,id:\.url){f in Button(String(f.task.prefix(22))+" · "+f.url.lastPathComponent.suffix(10)){m.setAutomatic(false);m.session=f.url;focus.resume()}}
-    }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()}
-   }.padding(.horizontal,8).padding(.vertical,6)
+   overview(summary)
+   controls
    if !developer && searchOpen {TextField(tr("搜索活动","Search activities"),text:$q).textFieldStyle(.roundedBorder).padding(.horizontal,8)}
    if developer || filtersOpen || kind != nil {ActivityFilter(kind:$kind,rows:records)}
    Divider().onChange(of:kind){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
-   if !developer && kind == .agent && q.isEmpty && !risksOnly {
-    ScrollView{AgentBranch(branches:[],dev:m.dev).padding(6)}
-   }else if let e=item {
-    if !developer {tree(turns,teamTurn==nil ? e.id:nil,earlier:records.count-window.count).id(kind).font(.system(size:12))} else {
-    GeometryReader{g in
-     VStack(spacing:0){
-      tree(turns,e.id).id(kind).font(.system(size:12)).frame(height:g.size.height*((workflow || e.skill != nil) ? 0.23:0.58))
-      Divider()
-      inspect(e)
-     }.font(.system(size:11,design:.monospaced))
-    }
-    }
-   }else {Spacer();Text(risksOnly ? tr("没有匹配的风险活动","No matching flagged activities") : q.isEmpty && kind==nil ? empty:tr("没有匹配的活动","No matching activities")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding();Spacer()}
+   results(turns,item,earlier:records.count-window.count)
   }.task(id:summary.watch){
     quiet=nil
     guard let watch=summary.watch else{return}

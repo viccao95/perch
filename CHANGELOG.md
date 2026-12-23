@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.0.0-rc.3 · Swift build compatibility
+
+- Split the Flow view into smaller SwiftUI expressions to fix a compiler type-checking timeout. If RC2 failed to build, run the installer from the RC3 source folder.
+- Keep the RC2 installer, local signing identity and in-place upgrade workflow.
+
 ## 1.0.0-rc.2 · Local installation
 
 - Double-click Install.command or run `bash install.sh` from a trusted checkout. Creating a local signing identity requires consent.

@@ -2,12 +2,12 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>See what Codex is doing, which tools it used, and when to step in.</strong></p>
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.2">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.3">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
 </p>
 
 Perch is a native macOS sidebar that follows your Codex conversation across local and SSH projects. Keep files, Git changes and Flow in view. Expand a step to inspect commands, skills, MCP calls and subtasks.
 
-**1.0.0-rc.2 · Source preview** · [Download RC2 source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.2.zip) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
+**1.0.0-rc.3 · Source preview** · [Download RC3 source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.3.zip) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
 
 ## Double-click to install. Upgrade in place.
 
@@ -19,11 +19,11 @@ The demo uses simulated data. In Orbit, Flow keeps a failed read visible after a
 
 ## First installation
 
-Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. RC2 builds from source and includes no notarized installer.
+Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. RC3 builds from source and includes no notarized installer.
 
 1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
 2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
-3. When the build finishes, Perch opens from `~/Applications/Perch.app`. RC2 is build 25 with base version 1.0.0.
+3. When the build finishes, Perch opens from `~/Applications/Perch.app`. RC3 is build 26 with base version 1.0.0.
 
 The installer needs no administrator privileges. It leaves system trust, Accessibility and hooks unchanged.
 
