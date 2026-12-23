@@ -2,9 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
-## 1.2.1 · Search results
+## 1.2.1 · Distinguish empty searches from errors
 
-Flow labels exit 1 from recognized grep, git grep and ripgrep searches as “No match”. These results keep their exit code and stay out of failure counts, navigation and repeated failure alerts. Ambiguous shell commands retain their original failure status.
+- Flow shows a gray **No match** label when it can attribute exit code 1 to `grep`, `egrep`, `fgrep`, `git grep` or `rg`. The details retain the original exit code.
+- Searches with no matches no longer count as failures, appear in failure navigation or trigger repeated failure alerts.
+- Invalid patterns (exit 2) and commands such as `false` (exit 1) still appear in red. Flow also keeps the failure warning for commands such as `build && grep pattern file`, where the first step could have stopped the search from running.
 
 ## 1.2.0 · Flow sidebar
 

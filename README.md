@@ -5,16 +5,17 @@
   English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">Download source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
 </p>
 
-**Perch 1.2.0** is a native macOS sidebar that follows Codex across local and SSH projects. Switch chats and the timeline, files and Git changes follow. Pin an earlier command to inspect its output while the header keeps showing what Codex is doing now.
+**Perch 1.2.1** is a native macOS sidebar that follows Codex across local and SSH projects. Switch chats and the timeline, files and Git changes follow. Pin an earlier command to inspect its output while the header keeps showing what Codex is doing now.
 
 [Download main as ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
 
-<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Perch 1.2.0 follows a test retry, opens the tool rail, traces calls and ranks cache gaps"></p>
+<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Perch follows a test retry, opens the tool rail, traces calls and ranks cache gaps"></p>
 
 The Orbit project, commands, test results and usage figures in this demo are simulated.
 
 ## How is this turn going?
 
+- **Did the search fail or find nothing?** When `grep` finds nothing, Flow shows a gray magnifying glass and **No match**. The details keep exit code 1. Click the failure summary to skip empty searches and jump to errors such as an invalid pattern.
 - **Did the fix work?** During a retry, jump to the previous failure for the same test command. Follow progress when Swift reports a test index. If Codex edits a file after tests pass, Flow flags the need for a retest.
 - **What did Codex use?** Scan skills, MCP calls and subtasks in one row. Expand a step to compare the request, terminal output and recorded return to the model. Choose **Follow latest** to catch up.
 - **What changed?** Click the grid to reveal files, search, Git, Docker and the interactive terminal. Open changes directly from the branch in the footer. Hide the rail for more reading space.
@@ -30,7 +31,7 @@ Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If
 
 1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
 2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
-3. When the build finishes, Perch opens from `~/Applications/Perch.app`. Version 1.2.0 is build 31.
+3. When the build finishes, Perch opens from `~/Applications/Perch.app`. Version 1.2.1 is build 32.
 
 The installer needs no administrator privileges. It leaves system trust, Accessibility and hooks unchanged.
 

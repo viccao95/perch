@@ -5,16 +5,17 @@
   <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">下载源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
 </p>
 
-**Perch 1.2.0** 是贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机和 SSH 对话时，时间线、文件和 Git 变更跟着项目走。即使你正停在一条旧命令上，顶部仍会显示 Codex 当前的操作。
+**Perch 1.2.1** 是贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机和 SSH 对话时，时间线、文件和 Git 变更跟着项目走。即使你正停在一条旧命令上，顶部仍会显示 Codex 当前的操作。
 
 [下载 main 分支源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Perch 1.2.0 模拟演示，查看复测进度、展开工具栏、追踪调用并定位缓存偏差"></p>
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Perch 模拟演示，查看复测进度、展开工具栏、追踪调用并定位缓存偏差"></p>
 
 演示中的 Orbit 项目、命令、测试结果和用量均为模拟数据。
 
 ## 这一轮进行得怎么样？
 
+- **搜索没找到，还是命令出错了？** 当 `grep` 搜不到内容时，时间线用灰色放大镜标出「未匹配」，详情保留退出码 1。点击失败摘要会跳过这些搜索，直接定位到正则表达式错误等需要检查的步骤。
 - **失败修好了吗？** 同一条测试命令重跑时，点顶部提示回看上次失败。Swift 报告测试序号时显示进度。通过后又改了文件，侧栏会提示复测。
 - **Codex 用了什么？** 一行查看技能、MCP 调用和子任务数量。展开时间线，对照请求、终端输出和记录中回传给模型的内容。点「跟随最新」回到现场。
 - **改了哪些文件？** 点右上角四宫格展开文件、搜索、Git、Docker 和交互终端。点底栏分支直接检查变更，收起工具栏后留出更多阅读空间。
@@ -30,7 +31,7 @@
 
 1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
 2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
-3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。1.2.0 的构建号为 31。
+3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。1.2.1 的构建号为 32。
 
 安装器无需管理员权限，不会修改系统信任设置，也不会自动授权辅助功能或启用 Hook。
 
