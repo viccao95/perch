@@ -17,7 +17,9 @@ if [[ -z "$identity" ]]; then
   /usr/bin/codesign --force --sign - "$app"
 else
   [[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || { echo "Invalid Perch signing fingerprint" >&2; exit 1; }
-  /usr/bin/codesign --force --sign "$identity" --timestamp=none "$app"
+  set -- --force --sign "$identity" --timestamp=none
+  if [[ -n "${PERCH_SIGNING_KEYCHAIN:-}" ]]; then set -- "$@" --keychain "$PERCH_SIGNING_KEYCHAIN"; fi
+  /usr/bin/codesign "$@" "$app"
   /usr/bin/codesign --verify --strict -R="identifier \"app.perch.desktop\" and certificate leaf = H\"$identity\"" "$app"
   dr=$(/usr/bin/codesign -dr - "$app" 2>&1)
   if [[ "$dr" == *"designated => cdhash"* ]]; then

@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.0.0-rc.2 · Local installation
+
+- Double-click Install.command or run `bash install.sh` from a trusted checkout. Creating a local signing identity requires consent.
+- Upgrades check the signer before quitting and keep the previous app. Uninstall moves the verified app to Trash and retains preferences, identity and backups.
+
 ## 1.0.0-rc.1 · Source preview
 
 - Build from the tagged source. This candidate does not include a notarized installer.

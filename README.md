@@ -2,37 +2,50 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>See what Codex is doing, which tools it used, and when to step in.</strong></p>
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.1">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.2">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
 </p>
 
-Perch is a native macOS sidebar that follows your Codex conversation across local and SSH projects. Flow puts shell commands, skills, MCP calls and subtasks on one timeline. Inspect files and Git changes in place, or open any step to compare its input, output and recorded return to the model.
+Perch is a native macOS sidebar that follows your Codex conversation across local and SSH projects. Keep files, Git changes and Flow in view. Expand a step to inspect commands, skills, MCP calls and subtasks.
 
-**1.0.0-rc.1 · Source preview** · Apple Silicon · macOS 14+ · English and Simplified Chinese · [MIT](LICENSE)
+**1.0.0-rc.2 · Source preview** · [Download RC2 source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.2.zip) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
 
-## The last command passed. What happened earlier?
+## Double-click to install. Upgrade in place.
 
-In the simulated Orbit project, a successful command follows a failed file read. Flow keeps that failure in view. In a second example, Codex edits the login code after 12 tests pass. Flow flags the untested edit and keeps the earlier results available.
+Extract the source and open **Install.command**. For a later upgrade, run the installer from the new source folder. It builds and checks the signer before quitting Perch, keeps a backup, then restarts the app with your SSH and project settings intact.
 
-<p align="center"><img src="Assets/en/demo.gif" width="680" alt="Orbit grouped reads, failure alert, edit history and passing retest"></p>
+<p align="center"><img src="Assets/en/demo.gif" width="680" alt="Install and upgrade Perch, expand grouped reads, spot an earlier failure and verify a retest"></p>
 
-- **What is running?** Files, Git and Flow follow your local or SSH conversation. Expand grouped activity to see each call.
-- **Which tools did it use?** Inspect skills, MCP calls and subtasks. Compare the model request, execution steps and recorded return.
-- **Should I step in?** Jump to failures, investigate repeated queries or check a quiet command. Pin a step and use **Follow latest** to catch up.
+The demo uses simulated data. In Orbit, Flow keeps a failed read visible after a successful command. When Codex edits code after 12 tests pass, Flow flags the need for a retest. Open a step to compare the model request, execution output and recorded return.
 
-[Release notes](CHANGELOG.md) · All demos use simulated data.
+## First installation
 
-## Install the release candidate
+Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. RC2 builds from source and includes no notarized installer.
 
-This is a source-only preview without a notarized installer. Use an Apple Silicon Mac with macOS 14 or later, Xcode Command Line Tools and `/usr/bin/python3`. If the tools are missing, run `xcode-select --install` and wait for installation to finish. Save drafts and quit any existing Perch instance first.
+1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
+2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
+3. When the build finishes, Perch opens from `~/Applications/Perch.app`. RC2 is build 25 with base version 1.0.0.
+
+The installer needs no administrator privileges. It leaves system trust, Accessibility and hooks unchanged.
+
+## Upgrade from an earlier version
+
+Save your work and finish active terminal jobs. Extract the new source and use the installer in the **new folder**.
+
+- **Default location** — Double-click **Install.command** again.
+- **Custom location** — Run the command below with the absolute path of the existing app. Using the default path would create a second copy.
+- **Ad hoc or missing pin** — The installer stops. For an ad hoc installation, quit and move the old app to a backup location before installing with a new identity. If you already used a fixed identity, restore its original fingerprint and keychain item.
 
 ```sh
-git clone --depth 1 --branch v1.0.0-rc.1 https://github.com/viccao95/perch.git perch-rc1
-cd perch-rc1
-bash build.sh
-open build/Perch.app
+bash install.sh --app "$HOME/Tools/Perch.app"
 ```
 
-Alternatively, extract the [source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.1.zip) and run the last two commands in the extracted folder. The app displays the base version `1.0.0`. Keep the app at a consistent path. The default ad hoc signature may require renewed permission after rebuilding.
+Keeping the same path and signer helps preserve Accessibility access. macOS may still request approval. To install without launching, quit the target first and add `--no-launch`.
+
+### Uninstall
+
+Disable any Codex hooks that point into the app. Run `bash uninstall.sh` with the same `--app` argument for a custom path. Confirm to move the verified app to Trash. Preferences, SSH settings, signing identity and backups remain. The script leaves hooks untouched.
+
+## First steps
 
 1. Look for the bird in the menu bar.
 2. Open a Codex chat or choose a local folder. Click the menu bar bird → **Setup & Updates** to reopen the guide. Upgrades keep configured profiles.
@@ -47,7 +60,7 @@ The stable channel skips release candidates. Install the final 1.0.0 manually wh
 
 Confirm before downloading. Perch verifies the version, SHA-256 digest, bundle ID and signing certificate. Save drafts and finish terminal jobs first. If verification fails or the signer differs, only the release page is offered. Public ad hoc builds require manual updates. For locally signed builds, keep the same certificate and path to preserve Accessibility access.
 
-An in-app upgrade keeps `Previous.app` in a hidden `.Perch-backup-…` folder beside the app. To revert, quit Perch, move the new app aside and restore the backup as `Perch.app` at the original path.
+An in-place upgrade keeps `Previous.app` in a hidden `.Perch-backup-…` folder beside the app. To revert, quit Perch, move the new app aside and restore the backup as `Perch.app` at the original path.
 
 ## GitHub and GitLab
 
@@ -104,7 +117,7 @@ The number beside the bird shows the lowest remaining percentage across the usag
 
 ## Keep Accessibility access across local builds
 
-Use the same code-signing identity and bundle ID for every update. For local builds, save the 40-character SHA-1 certificate fingerprint of your code-signing identity in `~/Library/Application Support/Perch/signing-id` (one line). Keep the private key in Keychain. The fingerprint selects the certificate. It contains no private key. Alternatively, set `PERCH_SIGNING_ID` for each build. A configured identity that cannot sign stops the build.
+The installer manages the pin for you. The following instructions apply to manual builds with `build.sh`. For local builds, save the 40-character SHA-1 certificate fingerprint of your code-signing identity in `~/Library/Application Support/Perch/signing-id` (one line). Keep the private key in Keychain. The fingerprint selects the certificate. It contains no private key. Alternatively, set `PERCH_SIGNING_ID` for each build. A configured identity that cannot sign stops the build.
 
 Switching from an ad hoc build can require one new approval. Without a configured identity, builds use ad hoc signing. Installing a GitHub build over a locally signed copy can require new approval. Only build trusted source with an identity you have granted Accessibility access to.
 

@@ -63,6 +63,12 @@ Run `bash Tests/render-activity.sh --benchmark` separately from other builds. Th
 
 ### First run and updates
 
-Run `bash Tests/verify.sh --release`, then `bash Tests/render-activity.sh` and `swift Tests/MakeDemo.swift`. Inspect the five simulated Orbit frames and both setup windows. Confirm the guide can be skipped and reopened without asking for Accessibility or changing SSH. With an existing profile, compare its saved settings before and after installation and verify the running process has window access.
+Run `bash Tests/verify.sh --release`, then `bash Tests/render-activity.sh` and `swift Tests/MakeDemo.swift`. Inspect the two illustrated installer frames and four simulated Orbit frames and both setup windows. Confirm the guide can be skipped and reopened without asking for Accessibility or changing SSH. With an existing profile, compare its saved settings before and after installation and verify the running process has window access.
 
 On disposable signed copies only, run `build/UpdateTests /scratch/Perch.app build/Perch-1.0.0-arm64.dmg /scratch/wrong.app` with 0.13.0 as the first app and a differently signed 1.0.0 as the last. This swaps and restores the first copy. Separately check the public endpoint and the manual fallback. Never use personal transcripts in demo assets.
+
+### Local installer
+
+Run `bash Tests/install-smoke.sh` only with permission for a disposable keychain and test app in Trash. On an Apple Silicon Mac the script builds twice with an isolated home and explicit test keychain. Check refusal of an exchanged target and wrong signer, repeat upgrade, uninstall cancellation, and pin preservation after uninstall. Never use the user's active install for uninstall tests.
+
+For an authorized real upgrade, compare signing requirements, workspace configuration, relay script and SSH settings before and after. Set `PERCH_CHECK_STARTUP=1` for the installer, pass the existing absolute app path with `--app`, and require diagnostics from the new PID. Verify Accessibility and the Codex window observer. Keep the backup at its printed path and restore it on regression.

@@ -2,37 +2,50 @@
 <h1 align="center">Perch</h1>
 <p align="center"><strong>一眼看懂 Codex 在做什么、用了什么工具、何时需要你介入。</strong></p>
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.1">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.2">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
 </p>
 
-Perch 是常驻菜单栏的 macOS 原生侧边栏。它跟随当前 Codex 对话，在本机和 SSH 开发机之间切换，把命令、技能、MCP 调用和子任务排成一条时间线。你可以直接查看文件和 Git 变更，点开某一步核对输入、输出和回传给模型的内容。
+Perch 是常驻菜单栏的 macOS 原生侧边栏。切换 Codex 对话时，文件、Git 和工作流会跟随本机或 SSH 项目。展开任意一步，就能核对命令、技能、MCP 调用和子任务的执行记录。
 
-**1.0.0-rc.1 · 源码候选版** · Apple Silicon · macOS 14 及以上 · 简体中文和英文界面 · [MIT 许可证](LICENSE)
+**1.0.0-rc.2 · 源码预发布版**　[下载 RC2 源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.2.zip) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
 
-## 最后一条命令成功了，整轮任务就成功了吗？
+## 双击安装，原地升级
 
-模拟项目 Orbit 展示了两个容易漏掉的细节。最后一条命令成功了，前面却有一次文件读取失败。另一次，12 项测试全部通过之后，Codex 又改了代码。工作流会提示「最新改动待复测」，并保留之前的验证记录。
+首次安装只需解压源码并双击 **Install.command**。下次从新版源码再次运行安装器，它会先构建并核对签名，再退出旧版、保留备份并重新启动。已有的 SSH 和项目设置会保留。
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="680" alt="模拟项目的读取分组、失败提醒、修改记录和复测结果"></p>
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="680" alt="双击安装、原地升级、展开合并的文件读取、发现失败和核对复测结果"></p>
 
-- **正在做什么**　对话切换时，文件、Git 和工作流一起跟随本机或 SSH 项目。相邻重复操作会合并，展开可看每次调用。
-- **用了什么**　查看技能、MCP 和子任务。点开详情，对照模型请求、执行步骤和回传内容。
-- **是否需要介入**　定位失败记录，检查重复查询或长时间无输出的任务。固定感兴趣的步骤，点「跟随最新」回到现场。
+演示使用模拟数据。Orbit 项目中，最后一条命令成功了，工作流仍保留此前的文件读取失败。另一次，12 项测试通过后代码又有改动，侧栏提示「最新改动待复测」。点开一步就能对照模型请求、执行输出和回传结果。
 
-[查看版本变更](CHANGELOG.zh-CN.md) · 所有演示均使用模拟数据。
+## 首次安装
 
-## 安装候选版
+需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。RC2 从源码构建，没有经 Apple 公证的安装包。
 
-仅提供源码，尚无经过 Apple 公证的安装包。需要 Apple 芯片的 Mac、macOS 14 或更新版本、Xcode 命令行工具及 `/usr/bin/python3`。如未安装命令行工具，先运行 `xcode-select --install`，安装完成后再继续。已有 Perch 用户请先保存草稿并退出旧版。
+1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
+2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
+3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。基础版本号为 1.0.0，RC2 构建号为 25。
+
+安装器无需管理员权限，不会修改系统信任设置，也不会自动授权辅助功能或启用 Hook。
+
+## 从旧版升级
+
+保存工作并结束正在运行的终端任务。下载并解压新版源码，使用**新版目录**里的安装器。
+
+- **默认路径**　再次双击 **Install.command**。
+- **自定义路径**　在新版目录中运行下方命令，将示例替换成原应用的绝对路径。不要改用默认路径安装第二份。
+- **旧版使用临时签名或没有指纹**　安装器会停止。先退出旧版，将它备份到其他位置，再安装并按提示初始化固定签名。已有固定签名的用户应恢复原指纹和钥匙串身份。
 
 ```sh
-git clone --depth 1 --branch v1.0.0-rc.1 https://github.com/viccao95/perch.git perch-rc1
-cd perch-rc1
-bash build.sh
-open build/Perch.app
+bash install.sh --app "$HOME/Tools/Perch.app"
 ```
 
-也可下载[源码压缩包](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.1.zip)，解压后在项目目录运行最后两行。应用显示的基础版本号为 `1.0.0`。建议在固定位置运行。默认临时签名可能导致重建后需要重新授权，详见下方签名说明。
+沿用原路径和签名有助于保留辅助功能权限，最终以 macOS 授权状态为准。只安装不启动时，请先退出目标应用，再加 `--no-launch`。
+
+### 卸载
+
+先在 Codex 中停用指向该应用的 Hook。运行 `bash uninstall.sh`，自定义路径请加相同的 `--app` 参数。确认后，已验证的应用会移到废纸篓，偏好设置、SSH 配置、签名和备份仍在。脚本不会修改 Hook。
+
+## 开始使用
 
 1. 启动后在菜单栏找到小鸟图标。
 2. 打开 Codex 对话或选择本机目录。点击菜单栏小鸟 →「使用引导与更新」可重新打开引导。已有配置的用户升级后无需重新设置。
@@ -47,7 +60,7 @@ open build/Perch.app
 
 确认后才下载。安装前检查版本、SHA-256、应用标识和签名证书。请先保存草稿、结束终端任务。签名不同或无法验证时，应用只提供发布页入口。公开临时签名包需手动处理。本机固定签名用户请继续用原证书和原路径构建，以保留辅助功能授权。
 
-应用内升级会在应用旁的隐藏目录 `.Perch-backup-…` 保留 `Previous.app`。如需回退，请退出 Perch，移走新版，将备份改名为 `Perch.app` 并放回原路径。
+原地升级会在应用旁的隐藏目录 `.Perch-backup-…` 保留 `Previous.app`。如需回退，请退出 Perch，移走新版，将备份改名为 `Perch.app` 并放回原路径。
 
 ## GitHub 与 GitLab
 
@@ -104,7 +117,7 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 
 ## 本机构建时保留辅助功能权限
 
-每次升级都使用同一代码签名身份和应用 ID。在本机将代码签名证书的 40 位 SHA-1 指纹单独写入一行，保存到 `~/Library/Application Support/Perch/signing-id`。指纹只用于选择证书，私钥保留在钥匙串中。也可以在每次构建时设置 `PERCH_SIGNING_ID`。已配置的身份无法签名时，构建会停止。
+使用安装器时，指纹由脚本管理。以下说明供手动运行 `build.sh` 的开发者参考。在本机将代码签名证书的 40 位 SHA-1 指纹单独写入一行，保存到 `~/Library/Application Support/Perch/signing-id`。指纹只用于选择证书，私钥保留在钥匙串中。也可以在每次构建时设置 `PERCH_SIGNING_ID`。已配置的身份无法签名时，构建会停止。
 
 从临时签名迁移时可能需要重新授权一次。未配置签名身份时默认使用临时签名。用 GitHub 发布包覆盖本机签名版可能需要重新授权。已获辅助功能权限的签名身份只应用于可信源码。
 
