@@ -72,10 +72,12 @@ struct Entry:Identifiable {
  var shortened=false
  var isModelCall:Bool {kind == .tool && id.hasPrefix("tool/") && detail?.source=="Codex"}
  var input:String {detail?.input ?? cmd}
- var failed:Bool {!running && !["0","completed","success","succeeded","recorded"].contains(status.lowercased())}
+ var noMatch:Bool {kind == .terminal && status=="1" && CommandRisk.endsWithSearch(cmd)}
+ var failed:Bool {!running && !noMatch && !["0","completed","success","succeeded","recorded"].contains(status.lowercased())}
  var resultLabel:String {
   if status==tr("等待记录","Awaiting history"){return status}
   if running {return "LIVE · "+elapsed}
+  if noMatch {return "exit 1 · "+tr("未匹配","No match")}
   if detail==nil {return "exit "+status}
   return (failed ? tr("失败","Failed") : tr("已记录","Recorded"))+(elapsed.isEmpty ? "":" · "+elapsed)
  }

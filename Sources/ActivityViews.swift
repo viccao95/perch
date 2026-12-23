@@ -298,10 +298,12 @@ struct ActivityOverview:View {
    if summary.phase != .completed {return tr("执行未完成","Work interrupted")}
    if summary.total==0 {return tr("未记录工具活动","No activity recorded")}
    if summary.completed>0 {return tr("已完成 \(summary.completed)/\(summary.agents.count) 个子任务","\(summary.completed)/\(summary.agents.count) subtasks done")}
+   if summary.lastShell?.noMatch==true {return tr("最后一次搜索未匹配","Last search had no matches")}
    if summary.lastShell?.status=="0" {return tr("最后一条命令成功","Last command succeeded")}
    return tr("本轮已结束","Turn ended")
   }
   guard let row else{return tr("等待活动记录…","Waiting for activity…")}
+  if row.noMatch {return tr("搜索未匹配","No matches found")}
   if row.kind == .terminal && row.actionTitle==row.cmd {
    return row.running ? tr("正在执行命令","Running a command"):tr("最近的命令","Latest command")
   }
@@ -509,6 +511,7 @@ struct ActivityLine:View {
  private var failed:Bool {row.failed || anyFailed}
  private var icon:String {
   if failed {return "exclamationmark.circle.fill"}
+  if row.noMatch {return "magnifyingglass"}
   return row.kind.icon
  }
  var body:some View {
@@ -535,7 +538,9 @@ struct ActivityLine:View {
       Text("×\(count)").foregroundStyle(blue)
       Image(systemName:open ? "chevron.down":"chevron.right")
      }else {
-      if developer || row.running || failed {
+      if row.noMatch {
+       Text(tr("未匹配","No match")).foregroundStyle(.secondary).fixedSize().help(row.resultLabel)
+      } else if developer || row.running || failed {
        Text(row.running ? "LIVE":failed ? row.resultLabel:row.elapsed).foregroundStyle(failed ? Color.red:row.running ? blue:Color.secondary)
       } else {
        Image(systemName:pinned ? "chevron.down":"chevron.right").foregroundStyle(.secondary).help(row.elapsed)

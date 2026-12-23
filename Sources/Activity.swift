@@ -621,8 +621,8 @@ struct FlowSummary {
   for row in rows.reversed() {
    if row.isModelCall {calls[row.id]=row;continue}
    guard row.kind == .terminal,!row.running else{continue}
-   guard let code=Int(row.status),!row.cmd.isEmpty,!row.cmd.contains("[redacted]"),row.cmd.utf8.count<16000 else{continue}
-   let count=code==0 ? 0:(attempts[row.cwd]?[row.cmd]?.count ?? 0)+1
+   guard Int(row.status) != nil,!row.cmd.isEmpty,!row.cmd.contains("[redacted]"),row.cmd.utf8.count<16000 else{continue}
+   let count = !row.failed ? 0:(attempts[row.cwd]?[row.cmd]?.count ?? 0)+1
    attempts[row.cwd,default:[:]][row.cmd]=(row.id,count)
   }
   for row in rows where row.kind == .terminal {

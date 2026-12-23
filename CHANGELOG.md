@@ -2,6 +2,10 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.2.1 · Search results
+
+Flow labels exit 1 from recognized grep, git grep and ripgrep searches as “No match”. These results keep their exit code and stay out of failure counts, navigation and repeated failure alerts. Ambiguous shell commands retain their original failure status.
+
 ## 1.2.0 · Flow sidebar
 
 Show tools on demand. Open quota, session usage and Git from the footer. Jump to the previous failure during a retry and see progress when Swift reports a test index.

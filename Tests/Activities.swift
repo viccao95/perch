@@ -4,6 +4,28 @@ import Foundation
   func attempt(_ id:String,_ status:String,_ turn:String="latest",_ cmd:String="swift test")->Entry {
    Entry(id:id,time:"",cmd:cmd,output:"",cwd:"/demo",status:status,elapsed:"",trace:Trace(turn:turn))
   }
+  let absent=attempt("none","1","latest","grep -n 'old' README.md")
+  let error=attempt("invalid","2","latest","grep '[' README.md")
+  precondition(!absent.failed && absent.status=="1" && absent.resultLabel.contains("exit 1"))
+  let searches=FlowSummary([absent,error,attempt("again","1","latest",absent.cmd)])
+  precondition(searches.failures.map(\.id)==["invalid"] && searches.notice==nil)
+  let script="""
+  cat >guide <<'DOC'
+  echo x && exit 1
+  DOC
+  head guide; git diff --stat; grep -n 'old|v1' README*
+  """
+  for cmd in [script,"/usr/bin/grep -Eq 'a|b' file","git grep pattern","rg -n old","printf 'ok' | grep nope","grep 'x; echo y' file"] {
+   let row=attempt("search","1","latest",cmd)
+   precondition(row.noMatch && !row.failed && row.resultLabel==tr("exit 1 · 未匹配","exit 1 · No match"))
+   precondition(!attempt("ok","0","latest",cmd).noMatch)
+   precondition(attempt("bad","2","latest",cmd).failed)
+  }
+  for cmd in ["false","grep a | false","false && grep x file","false || grep x file","echo 'grep x'","! grep x file","grep a <missing","grep a >out","exit 1; grep a","set -e; false; grep x","cat <<EOF\ngrep x\nEOF","./grep x","grep x; false","rg --help && false","grep a && grep b","/bin/other/grep x","grep x # ignored\nfalse"] {
+   precondition(attempt("bad","1","latest",cmd).failed,cmd)
+  }
+  let reset=FlowSummary([attempt("third","2","latest",absent.cmd),absent,attempt("first","2","latest",absent.cmd)])
+  precondition(reset.failed==2 && reset.notice==nil)
   var retest=attempt("retest","LIVE")
   retest.output="[8/12] Testing Orbit.CacheTests/testWindow"
   let running=TurnVerification([retest,attempt("first","1")])

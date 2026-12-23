@@ -149,7 +149,7 @@ struct Sidebar:View {
  }
 }
 func dot(_ e:Entry)->some View {
- Circle().fill(e.status=="LIVE" ? Color.green:e.status=="0" ? Color.secondary:.red).frame(width:7,height:7)
+ Circle().fill(e.running ? Color.green:e.failed ? .red:Color.secondary).frame(width:7,height:7)
 }
 func copyText(_ s:String){NSPasteboard.general.clearContents();NSPasteboard.general.setString(s,forType:.string)}
 struct TerminalPane:View {

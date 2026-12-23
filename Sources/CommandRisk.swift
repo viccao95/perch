@@ -112,9 +112,25 @@ struct CommandRisk: Equatable {
         return nil
     }
 
+    // Called only for terminal exit 1. Never run the command. A conditional
+    // list can short-circuit before the search, so leave its status untouched.
+    static func endsWithSearch(_ command:String) -> Bool {
+        guard command.utf8.count<16000,command.contains("grep") || command.contains("rg") else{return false}
+        let parts=split(command,forResult:true)
+        guard let (words,pipe)=parts.last,!pipe,let program=words.first,
+              !parts.contains(where:{["set","exit","return","if","while","until","!","trap"].contains($0.0.first ?? "")}),
+              !words.contains(where:{$0.contains(">") || $0.contains("<")}) else{return false}
+        let path=program as NSString
+        guard ["","/bin","/usr/bin","/usr/local/bin","/opt/homebrew/bin"].contains(path.deletingLastPathComponent) else{return false}
+        let name=path.lastPathComponent
+        if name=="git" {return words.count>2 && words[1]=="grep"}
+        return words.count>1 && ["grep","fgrep","egrep","rg"].contains(name)
+    }
+
     // Recognize common shell separators outside quotes. Skip literal here-doc bodies.
-    private static func split(_ command: String) -> [([String],Bool)] {
+    private static func split(_ command: String, forResult:Bool=false) -> [([String],Bool)] {
         var result = [([String],Bool)](), words = [String](), token = ""
+        var previousPipe=false
         var quote: Character?, escaped = false, heredocs = [String]()
         func finishWord() {
             if !token.isEmpty {words.append(token);token = ""}
@@ -134,6 +150,11 @@ struct CommandRisk: Equatable {
                 continue
             }
             for c in line {
+                if forResult {
+                    if previousPipe && c=="|" {return []}
+                    previousPipe = c=="|" && quote==nil && !escaped
+                    if !escaped && quote==nil && "&()`".contains(c) {return []}
+                }
                 if escaped {token.append(c);escaped = false;continue}
                 if c == "\\", quote != "'" {escaped = true;continue}
                 if let q = quote {
@@ -149,6 +170,7 @@ struct CommandRisk: Equatable {
             else {token.append("\n")}
         }
         finish(false)
+        if forResult && (quote != nil || !heredocs.isEmpty) {return []}
         return result
     }
 }

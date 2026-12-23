@@ -37,6 +37,13 @@ import SwiftUI
   try render(CommandTimeline(records:records,local:true,empty:"",progress:log.progress,sampleTokens:fixture)
    .environmentObject(Model()).frame(width:250,height:680),"tokens")
   try render(TokenDetail(report:fixture,initial:"demo"),"token-detail")
+  let searches=[("grep needle /dev/null","1"),("grep '[' /dev/null","2"),("false","1"),("rg needle /dev/null","1")]
+  let demo=searches.enumerated().map{ i,pair in
+   Entry(id:"search-\(i)",time:"",cmd:pair.0,output:"",cwd:"/demo",status:pair.1,elapsed:"0.1s",trace:Trace(turn:"search",title:"Orbit"))
+  }
+  let end=TurnProgress(trace:Trace(turn:"search"),phase:.completed)
+  try render(CommandTimeline(records:Array(demo.reversed()),local:true,empty:"",progress:end)
+   .environmentObject(Model()).frame(width:250,height:530),"search-results")
   let sample=Model()
   sample.autoProject=false
   sample.active=URL(fileURLWithPath:"/demo/Orbit")
