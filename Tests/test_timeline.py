@@ -40,3 +40,44 @@ class TimelineTests(unittest.TestCase):
                 outside.rename(log)
                 with patch.object(bridge,"ROOT",home/"other"):
                     self.assertEqual(bridge.context_at("demo",2.5),{})
+
+    def test_activity_tail_whitelist_and_cursor(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            log = home/".codex/sessions/example.jsonl"
+            log.parent.mkdir(parents=True)
+            with sqlite3.connect(home/".codex/state_5.sqlite") as db:
+                db.execute("CREATE TABLE threads(id,archived,rollout_path,cwd)")
+                db.execute("INSERT INTO threads VALUES ('demo',0,?,?)",(str(log),str(home)))
+            def event(kind, **data):
+                return json.dumps(dict(type="event_msg", payload=dict(type="item_completed",
+                          turn_id="turn",item=dict(type=kind,**data))))+"\n"
+            log.write_text(event("Reasoning",text="PRIVATE")+event("AgentMessage",phase="final_answer",content=[dict(text="PRIVATE")])+
+                           event("McpToolCall",id="job",tool="github.fetch_workflow_run_jobs",arguments={"run_id":7},
+                                 result={"structuredContent":{"status":"queued"}},encrypted_content="PRIVATE"))
+            with patch.object(bridge,"HOME",home),patch.object(bridge,"ROOT",home):
+                tail=bridge.ActivityTail("demo")
+                chunk=base64.b64decode(tail.poll())
+                self.assertNotIn(b"PRIVATE",chunk)
+                self.assertEqual(json.loads(chunk)["payload"]["item"]["arguments"]["run_id"],7)
+                self.assertIsNone(tail.poll())
+                with log.open("a") as f:f.write(event("CommandExecution",id="next",command=["echo","ok"]).rstrip())
+                self.assertIsNone(tail.poll())
+                with log.open("a") as f:f.write("\n")
+                self.assertEqual(json.loads(base64.b64decode(tail.poll()))["payload"]["item"]["id"],"next")
+                with log.open("a") as f:
+                    for payload in [dict(type="reasoning",text="PRIVATE"),
+                                    dict(type="function_call_output",call_id="unknown",output="PRIVATE"),
+                                    dict(type="custom_tool_call",call_id="a",name="exec",input="test",encrypted_content="PRIVATE"),
+                                    dict(type="custom_tool_call_output",call_id="a",output="returned")]:
+                        print(json.dumps(dict(type="response_item",payload=payload)),file=f)
+                data=base64.b64decode(tail.poll())
+                self.assertNotIn(b"PRIVATE",data)
+                self.assertEqual([json.loads(r)["payload"]["call_id"] for r in data.splitlines()],["a","a"])
+                with patch.object(bridge,"ROOT",home/"other"):
+                    self.assertIsNone(bridge.ActivityTail("demo").poll())
+                outside=home/"outside.jsonl"
+                log.rename(outside)
+                log.symlink_to(outside)
+                self.assertIsNone(bridge.ActivityTail("demo").poll())

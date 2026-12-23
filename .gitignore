@@ -12,3 +12,7 @@ build/
 .ssh/
 __pycache__/
 build-stage.*/
+
+*.p12
+*.p8
+*.pfx

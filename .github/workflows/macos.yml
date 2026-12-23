@@ -13,46 +13,14 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 20
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s Tests -v
-      - run: bash Tests/run-swift.sh
+      - run: bash Tests/verify.sh --release
       - run: ./package.sh
-      - id: version
-        run: |
-          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Sources/Info.plist)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: Perch-arm64
           path: build/*.dmg*
           if-no-files-found: error
-  release:
-    needs: build
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency: release-${{ needs.build.outputs.version }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Perch-arm64
-      - name: Publish each preview version once
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: v${{ needs.build.outputs.version }}
-        run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "$TAG" ]]; fi
-          sha256sum -c *.dmg.sha256
-          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          if [[ "$GITHUB_REF_TYPE" == branch ]] && gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$TAG" *.dmg *.sha256 --target "$GITHUB_SHA" --prerelease \
-            --title "Perch $TAG · Apple Silicon" \
-            --notes "[Release notes](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md) · [简体中文](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.zh-CN.md) · macOS 14+ preview. Ad hoc signed, no Apple notarization. Verify the SHA-256 before installing. If blocked by macOS, build from source. See README for SSH setup and hook approval risks."

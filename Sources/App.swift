@@ -10,7 +10,11 @@ let blue=Color(red:0.16,green:0.44,blue:0.94)
 class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  var panel:SidePanel!,tray:NSStatusItem!,axApp:AXUIElement?,axWindow:AXUIElement?,axObserver:AXObserver?,hot:EventHotKeyRef?
  let quota=QuotaMonitor()
+ let updates=UpdateCenter()
+ var guide:NSWindow?
  let shells=ShellPool()
+ // Keep expansion independent of lazy row lifetimes and transient route changes.
+ @Published var subtasks=SubtaskSelection()
  @Published var extra=0
  @Published var wide=false
  var jumpLine=0
@@ -98,7 +102,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
       log.read(url)
       guard inside(log.root,root.path) else{return}
       self.monitor.logs[url]=log
-      let fresh=Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points)
+      let fresh=Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points,progress:log.progress)
       DispatchQueue.main.async {
        guard self.session==url,self.active==root,self.page != 4 else{return}
        self.feeds.removeAll{$0.url==url};self.feeds.insert(fresh,at:0)
@@ -114,8 +118,10 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   roots=paths.map{URL(fileURLWithPath:$0).resolvingSymlinksInPath()}.filter{fm.fileExists(atPath:$0.path)}
   active=roots.first
   if CommandLine.arguments.contains("--show-git") {page=1;files=false;rail=false}
+  if CommandLine.arguments.contains("--show-activity") {page=3;files=false;rail=false}
   boot()
   startFollowing()
+  startSetup()
   if CommandLine.arguments.contains("--request-accessibility") {
    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
    _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
@@ -126,7 +132,11 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
      let repositories=self.repos.filter{!$0.branch.isEmpty}
      let github=repositories.filter{$0.site?.github==true}
      let gitState="local=\(self.followingLocal) gitView=\(self.page==1) repositories=\(repositories.count) github=\(github.count) githubChanges=\(github.reduce(0){$0+$1.changes.count})"
-     let summary="\(gitState) pid=\(getpid()) ax=\(AXIsProcessTrusted()) observer=\(self.axObserver != nil) window=\(self.axWindow != nil) mode=\(self.status) visible=\(self.panel.isVisible) width=\(Int(self.panel.frame.width)) shortcut=\(self.hotOK) targets=\(NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").count)"
+     let activity=self.feed?.entries ?? []
+     let counts=Dictionary(grouping:activity,by:\.kind).mapValues(\.count)
+     let batches=ActivityBatch.make(activity).filter{$0.rows.count>=2}.count
+     let activityState="batches=\(batches) activityView=\(self.page==3) entries=\(activity.count) mcp=\(counts[.mcp] ?? 0) tools=\(counts[.tool] ?? 0) skill=\(counts[.skill] ?? 0)"
+     let summary="\(activityState) \(gitState) pid=\(getpid()) ax=\(AXIsProcessTrusted()) observer=\(self.axObserver != nil) window=\(self.axWindow != nil) mode=\(self.status) visible=\(self.panel.isVisible) width=\(Int(self.panel.frame.width)) shortcut=\(self.hotOK) targets=\(NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").count)"
      try? Data(summary.utf8).write(to:streamDir.appendingPathComponent("startup.txt"),options:.atomic)
     }
    }
@@ -387,12 +397,21 @@ struct DocumentPane:View {
 
 @main struct Perch {
  static func main(){
+  if CommandLine.arguments.contains("--version") {
+   guard let version=Installer.version(Bundle.main.bundleURL) else{exit(1)}
+   print(version);return
+  }
   if CommandLine.arguments.contains("--check-quota") {
    do {
     let rows=try queryQuota()
     print("Codex usage OK, windows=\(rows.count), inRange=\(rows.allSatisfy{(0...100).contains($0.left)})")
     exit(0)
    } catch { print("Codex usage unavailable");exit(1) }
+  }
+  if Bundle.main.bundleURL.path.hasPrefix("/Volumes/"),Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Applications").resolvingSymlinksInPath().path=="/Applications" {
+   _=NSApplication.shared
+   _=askLocal(tr("请先安装 Perch","Install Perch first"),tr("把 Perch 拖到“应用程序”，再从那里打开并授权。","Drag Perch to Applications, then open it there before granting access."))
+   return
   }
   let app=NSApplication.shared,model=Model()
   app.setActivationPolicy(.accessory);app.delegate=model

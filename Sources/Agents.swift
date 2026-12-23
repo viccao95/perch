@@ -8,6 +8,7 @@ struct AgentNode:Decodable,Identifiable {
  let id,parent,name,role,model,task,state:String
  let depth,updated:Int
  let events:[AgentUpdate]
+ let reply:String?
  let commands:[RecordedCommand]?
  var badge:String {
   ["active":tr("执行中","Running"),"quiet":tr("暂无新进展","No recent activity"),"done":tr("已完成","Completed"),"stopped":tr("已中断","Interrupted"),"failed":tr("失败","Failed"),"closed":tr("已关闭","Closed")][state] ?? tr("状态未知","Unknown")
@@ -22,7 +23,13 @@ struct AgentNode:Decodable,Identifiable {
   }
  }
 }
-struct AgentPane:View{
+struct SubtaskSelection {
+ var scope=""
+ var turn:String?
+ var children=Set<String>()
+}
+struct AgentBranch:View{
+ let branches:[String]
  @EnvironmentObject var m:Model
  @ObservedObject var dev:Developer
  var thread:String? {
@@ -34,12 +41,12 @@ struct AgentPane:View{
    }
   }
   if m.page==4 {return dev.chosen?.id}
-  guard let suffix=m.session?.deletingPathExtension().lastPathComponent.suffix(36),let uuid=UUID(uuidString:String(suffix)) else{return nil}
+  guard let suffix=(m.session ?? m.feed?.url)?.deletingPathExtension().lastPathComponent.suffix(36),let uuid=UUID(uuidString:String(suffix)) else{return nil}
   return uuid.uuidString.lowercased()
  }
  var body:some View {
   if let id=thread {
-   AgentList(place:m.place,thread:id).id(m.place.key+"|"+id)
+   AgentList(place:m.place,thread:id,branches:branches).id(m.place.key+"|"+id)
   }else{
    VStack(spacing:10){
     Image(systemName:"person.2").font(.title)
@@ -105,7 +112,7 @@ struct ChildTerminal:View {
  }
  var history:[Entry] {
   (agent.commands ?? []).map{h in
-   Entry(id:"log-"+h.id,time:Date(timeIntervalSince1970:Double(h.at)).formatted(date:.omitted,time:.standard),cmd:h.cmd,output:h.output,cwd:"",status:tr("记录","History"),elapsed:h.code.map{tr("退出 ","Exit ")+String($0)} ?? "")
+   Entry(id:"log-"+h.id,time:Date(timeIntervalSince1970:Double(h.at)).formatted(date:.omitted,time:.standard),cmd:RelayCommand.original(h.cmd),output:h.output,cwd:"",status:tr("记录","History"),elapsed:h.code.map{tr("退出 ","Exit ")+String($0)} ?? "")
   }
  }
  var body:some View {
@@ -115,7 +122,7 @@ struct ChildTerminal:View {
   VStack(alignment:.leading,spacing:7){
    HStack{
     Image(systemName:"terminal")
-    Text(tr("命令与输出","Commands & output")).fontWeight(.medium)
+    Text(tr("终端","Terminal")).fontWeight(.medium)
     Spacer()
     if place.remote && !["done","closed","stopped","failed"].contains(agent.state) {
      Text(stream.stream).font(.caption).lineLimit(1).help(stream.stream)
@@ -133,7 +140,7 @@ struct ChildTerminal:View {
       }
      }label:{Label(String(commands.count),systemImage:focus.automatic ? "terminal":"pin.fill").lineLimit(1)}.menuStyle(.borderlessButton)
      FollowLatest(active:focus.automatic){focus.resume();follow=true;jump+=1}
-     Text(e.status).foregroundStyle(e.status=="LIVE" ? Color.green:.secondary)
+     Text(e.status).lineLimit(1).foregroundStyle(e.status=="LIVE" ? Color.green:.secondary)
      Text(e.time.isEmpty ? e.elapsed:e.time).monospacedDigit().lineLimit(1)
     }.font(.caption)
     if let risk=e.risk {RiskNotice(risk:risk)}
@@ -144,7 +151,7 @@ struct ChildTerminal:View {
        Text(verbatim:e.output.isEmpty ? (e.status=="LIVE" ? tr("等待输出…","Waiting for output…"):tr("暂无记录的输出","No output recorded")):e.output).foregroundStyle(.white)
        Color.clear.frame(height:1).id("bottom")
       }.frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).font(.system(size:11,design:.monospaced)).padding(8)
-     }.frame(height:182).background(Color(red:0.09,green:0.1,blue:0.13),in:RoundedRectangle(cornerRadius:7))
+     }.frame(height:115).background(Color(red:0.09,green:0.1,blue:0.13),in:RoundedRectangle(cornerRadius:7))
       .onChange(of:jump){_,_ in proxy.scrollTo("bottom",anchor:.bottom)}
       .onChange(of:e.id){_,_ in if follow {proxy.scrollTo("bottom",anchor:.bottom)}}
       .onChange(of:e.output,initial:true){_,_ in if follow {proxy.scrollTo("bottom",anchor:.bottom)}}
@@ -152,9 +159,9 @@ struct ChildTerminal:View {
     HStack{
      Button(follow ? tr("暂停滚动","Pause scrolling"):tr("跟随滚动","Follow output")){follow.toggle();if follow {jump+=1}}
      Spacer()
-     Button(tr("复制命令","Copy command")){copyText(e.cmd)}
-     Button(tr("复制输出","Copy output")){copyText(e.output)}
-    }.font(.caption)
+     Button{copyText(e.cmd)}label:{Image(systemName:"doc.on.doc")}.help(tr("复制命令","Copy command"))
+     Button{copyText(e.output)}label:{Image(systemName:"doc.on.clipboard")}.help(tr("复制输出","Copy output"))
+    }.font(.caption).buttonStyle(.plain)
    }else{
     Text(place.remote ? (["done","failed","stopped","closed"].contains(agent.state) ? tr("没有可读取的终端记录。","No terminal history available."):tr("等待转发。已开始的命令可能只有结束后的记录。","Waiting for the relay. Commands already running may only appear after completion.")):tr("实时输出需项目已信任 Hook。未转发时显示可读取的会话记录。","Live output requires a trusted project hook. Otherwise, Perch shows available session history.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
    }
@@ -170,9 +177,13 @@ struct AgentList:View{
  @State private var pending=false
  @State private var monitoring=false
  @EnvironmentObject var m:Model
- let place:Place,thread:String
+ let place:Place,thread:String,branches:[String]
  @State private var rows=[AgentNode]()
- @State private var expanded=Set<String>()
+ private var selectionScope:String {place.key+"|"+(place.remote ? thread:m.session?.path ?? m.feed?.url.path ?? "")}
+ private var expanded:Set<String> {
+  get {m.subtasks.scope==selectionScope ? m.subtasks.children:[]}
+  nonmutating set {if m.subtasks.scope != selectionScope {m.subtasks=SubtaskSelection(scope:selectionScope)};m.subtasks.children=newValue}
+ }
  @State private var busy=false
  @State private var truncated=false
  @State private var failure=""
@@ -181,7 +192,7 @@ struct AgentList:View{
   guard monitoring else{return}
   guard !busy else{pending=true;return}
   busy=true
-  runAction(place,["op":"agents","thread":thread,"selected":expanded.sorted().joined(separator:",")]){result in
+  runAction(place,["op":"agents","thread":thread,"branches":branches.joined(separator:","),"selected":expanded.sorted().joined(separator:",")]){result in
    busy=false
    defer{if pending {pending=false;refresh()}}
    switch result {
@@ -204,21 +215,25 @@ struct AgentList:View{
     VStack(alignment:.leading,spacing:6){
      HStack{
       Image(systemName:open ? "chevron.down":"chevron.right").font(.caption2)
-      Text(a.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+      Text(verbatim:ActivityMask.text(a.name)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
       Spacer(minLength:4)
       Circle().fill(a.tint).frame(width:6,height:6)
-      Text(a.badge).font(.caption)
+      Text(tr("当前 · ","Now · ")+a.badge).font(.caption)
      }
-     if !a.task.isEmpty {Text(verbatim:a.task).lineLimit(open ? nil:2).multilineTextAlignment(.leading)}
-     if !open,let event=a.events.first {Text(verbatim:event.text).lineLimit(2).foregroundStyle(.secondary).multilineTextAlignment(.leading)}
+     if !a.task.isEmpty {Text(verbatim:ActivityMask.text(a.task)).lineLimit(open ? nil:2).multilineTextAlignment(.leading)}
+     if !open,let event=a.events.first {Text(verbatim:ActivityMask.text(event.text)).lineLimit(2).foregroundStyle(.secondary).multilineTextAlignment(.leading)}
      HStack{
-      Text([a.role,a.model].filter{!$0.isEmpty}.joined(separator:" · ")).lineLimit(1)
+      Text(verbatim:ActivityMask.text([a.role,a.model].filter{!$0.isEmpty}.joined(separator:" · "))).lineLimit(1)
       Spacer()
       if a.updated>0 {Text(Date(timeIntervalSince1970:Double(a.updated)),style:.relative);Text(tr("前","ago"))}
      }.font(.caption).foregroundStyle(.secondary)
     }.contentShape(Rectangle())
-   }.buttonStyle(.plain)
+   }.buttonStyle(.plain).accessibilityIdentifier("perch.child."+String(a.id.suffix(8)))
    if open {
+    if let reply=a.reply,!reply.isEmpty {
+     Text(tr("最新答复","Latest reply")).fontWeight(.medium)
+     Text(verbatim:ActivityMask.text(reply)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+    }
     Divider()
     HStack{
      Text(tr("父会话 ","Parent ")+String(a.parent.suffix(8))).lineLimit(1)
@@ -227,53 +242,30 @@ struct AgentList:View{
     }.font(.caption).foregroundStyle(.secondary)
     ChildTerminal(agent:a,place:place,stream:streams.sources[a.id] ?? idle).id(a.id)
     Divider()
+    DisclosureGroup(tr("活动记录","Activity history")){
     if a.events.isEmpty {Text(tr("暂无可读取的活动记录","No activity available")).foregroundStyle(.secondary)}
     ForEach(a.events.indices,id:\.self){i in
      let event=a.events[i]
      HStack(alignment:.top){
       if event.at>0 {Text(Date(timeIntervalSince1970:Double(event.at)).formatted(date:.omitted,time:.standard)).monospacedDigit().font(.caption).foregroundStyle(.secondary)}
-      Text(verbatim:event.text).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+      Text(verbatim:ActivityMask.text(event.text)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
      }
     }
+    }
    }
-  }.padding(10).background(Color.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:8)).padding(.leading,CGFloat(min(6,a.depth-1)*12))
+  }.padding(8).background(Color.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:8)).padding(.leading,CGFloat(min(6,a.depth-1)*12))
  }
  var body:some View{
-  VStack(spacing:10){
-   HStack{
-    Image(systemName:"person.2.fill").foregroundStyle(blue)
-    Text(tr("子 Agent","Subagents")).fontWeight(.semibold)
-    Spacer()
-    Text(place.host+" · "+String(thread.suffix(8))).foregroundStyle(.secondary).help(thread)
-    Button{refresh()}label:{Image(systemName:"arrow.clockwise")}.disabled(busy).help(tr("刷新子会话","Refresh subagents"))
+  VStack(alignment:.leading,spacing:6){
+   if !failure.isEmpty {Text(verbatim:ActivityMask.text(failure)).foregroundStyle(.orange).lineLimit(3)}
+   if rows.isEmpty && failure.isEmpty {
+    Text(last==nil ? tr("读取子任务…","Loading subtasks…"):tr("等待子任务记录…","Waiting for subtask records…")).foregroundStyle(.secondary)
    }
-   Divider()
-   if !failure.isEmpty {Text((rows.isEmpty ? "":tr("上次快照 · ","Last snapshot · "))+failure).foregroundStyle(.orange).lineLimit(2).help(failure)}
-   if !failure.isEmpty && rows.isEmpty {Spacer()}
-   else if rows.isEmpty {
-    Spacer()
-    if last==nil {ProgressView(tr("读取子会话…","Loading subagents…"))}
-    else {
-     Image(systemName:"person.2").font(.title).foregroundStyle(.secondary)
-     Text(tr("当前会话没有记录到子 Agent","No subagents recorded for this chat"))
-     Text(tr("创建后会自动显示","New subagents appear automatically")).foregroundStyle(.secondary)
-    }
-    Spacer()
-   }else{
-    HStack{
-     Text(tr("共 \(rows.count) 个","\(rows.count) total"));Spacer()
-     Text(tr("执行中 \(rows.filter{$0.state=="active"}.count)","\(rows.filter{$0.state=="active"}.count) running")).foregroundStyle(blue)
-     Text(tr("已完成 \(rows.filter{$0.state=="done"}.count)","\(rows.filter{$0.state=="done"}.count) done")).foregroundStyle(.secondary)
-    }
-    ScrollView{
-     LazyVStack(spacing:7){
-      ForEach(rows){item in card(item)}
-      if truncated {Text(tr("已达到显示上限（64 个或 12 层）","Display limit reached (64 agents or 12 levels)")).foregroundStyle(.secondary)}
-     }
-    }
-   }
-   if let time=last {HStack{Text(failure.isEmpty ? tr("最近同步","Last sync"):tr("上次成功同步","Last successful sync"));Spacer();Text(time.formatted(date:.omitted,time:.standard)).monospacedDigit()}.font(.caption).foregroundStyle(.secondary)}
-  }.padding(10).onAppear{monitoring=true;streams.resume();refresh()}.onDisappear{monitoring=false;streams.stop()}
+   ForEach(rows){item in card(item)}
+   if truncated || branches.count>64 {Text(tr("仅显示前 64 个或 12 层","Limited to 64 tasks or 12 levels")).font(.caption)}
+  }.font(.system(size:12)).padding(.horizontal,4)
+   .onChange(of:branches){_,_ in refresh()}
+   .onAppear{monitoring=true;streams.resume();refresh()}.onDisappear{monitoring=false;streams.stop()}
    .onReceive(Timer.publish(every:place.remote ? 2:1,on:.main,in:.common).autoconnect()){_ in
     if m.panel?.isVisible == true {
      if !monitoring {monitoring=true;streams.resume()}

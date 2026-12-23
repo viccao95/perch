@@ -18,7 +18,7 @@ func spawnTerminal(_ place:Place,_ target:ContainerTarget?)throws->(pid_t,Int32)
  if place.remote && Workspace.current==nil {throw Problem(tr("请先配置开发机","Configure a remote host first"))}
  let localShell=ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
  let destination=place.path.replacingOccurrences(of:"'",with:"'\\''")
- var args=place.remote ? ["/usr/bin/ssh","-tt","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ClearAllForwardings=yes","-o","ConnectTimeout=8","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3","-o","ControlPath=none",Workspace.hostName,"cd -- '"+destination+"' && exec \"$SHELL\" -i"] : [localShell,"-l"]
+ var args=place.remote ? ["/usr/bin/ssh","-tt"]+Workspace.sshOptions+["-o","ConnectTimeout=8","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3",Workspace.hostName,"cd -- '"+destination+"' && exec \"$SHELL\" -i"] : [localShell,"-l"]
  if let t=target {
   let command=try t.command(place.remote,["exec","-it",t.id,"/bin/sh"])
   if place.remote {args[args.count-1]=command.joined(separator:" ")}else{args=command}

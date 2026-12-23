@@ -2,6 +2,81 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.0.0-rc.1 · Source preview
+
+- Build from the tagged source. This candidate does not include a notarized installer.
+- Flow brings skills, MCP calls, subtasks and commands together. Expand grouped reads, jump to failures and check whether the last edit was tested.
+- Choose a folder, review optional Accessibility and SSH access, and open Flow from one setup window.
+- Check for stable releases daily or on demand. Installation requires confirmation, a matching digest and the same signing certificate. Keep a backup and fall back to the release page when verification fails.
+
+## 0.13.0 · Preview changes
+
+- Expand consecutive single-file reads and repeated read-only checks in Timeline. Each child retains its command, output and ID. Developer mode keeps the terminal calls separate.
+- Timeline initially loads the newest 240 records, extending the window for live and pinned items. Load earlier activity from the top. Search, filters and turn summaries use the full retained feed.
+
+## 0.12.0 · Preview changes
+
+- Open the Flow verdict to inspect edits, tests, builds and Git commits. Select a check to pin its evidence and browse the history. Follow latest resumes live updates.
+- A recorded edit after a test marks the result as historical. Retry detection matches the test command and working directory within one turn. Only recognized commands and retained file events are covered.
+
+## 0.11.0 · Preview changes
+
+- Inspect two consecutive MCP failures or five identical recorded results for the same query. A live terminal hint appears after five minutes without a visible output change.
+
+## 0.10.1 · Preview changes
+
+- Select a failed turn summary to jump to the most recent failure, then use the arrows to inspect other failures in that turn.
+
+## 0.10.0 · Preview changes
+
+- See the current action, Skill evidence, MCP sources and child agents together. At turn end, inspect recorded command, change and failure counts without losing pinned details.
+
+## 0.9.0 · Preview changes
+
+- Inspect current work above the timeline. Jump from a warning to the command and compare its output with the recorded tool return. Repeated nonzero exits clear on a successful rerun of the same command in the same directory.
+
+## 0.8.0 · Preview changes
+
+- Expand subtasks in Flow to inspect each child’s status, terminal and reply. Open an activity inline or switch to Developer for the full event list.
+
+## 0.7.1 · Preview changes
+
+- Keep pinned live commands selected across completion and retain history IDs during remote merging.
+- Reduce false skill requests from shell variables. Preserve waits within filtered MCP batches and search displayed action titles and sources.
+- Index long timelines, read local transcripts in chunks and share SSH safety options. Add non-color selection and failure cues.
+
+## 0.7.0 · Preview changes
+
+Local and SSH sessions open in Timeline. The header shows the current action and tool even while inspecting a pinned result. Click Timeline at the top right for Developer mode with call names, timestamps and IDs. Click Developer to return. Perch remembers the selection.
+
+Timeline folds returned exec wrappers linked to shell commands. Open Flow to inspect the request and return. Search and filters include the underlying records.
+
+## 0.6.0 · Preview changes
+
+- Follow a skill across an explicit request, context injection and file reads on local and SSH sessions. Shell commands remain visible separately.
+- Inspect masked instructions, check for a skill header in the tool return and browse later events in the same turn. Timing alone cannot establish skill execution.
+
+## 0.5.4 · Preview changes
+
+- Read activity from oldest to newest. New entries appear at the bottom. Pin an entry to inspect it, then choose Follow latest to resume scrolling.
+- Flow connects Model Request, Execution Steps and Returned to Model with a numbered line. Missing or pending results are labeled.
+
+## 0.5.3 · Preview changes
+
+- Select Flow to inspect a model request, activity observed during it and the recorded tool return. Compare shell output with what the tool sent back.
+- Calls and returns are paired by ID. Concurrent events with ambiguous timing remain separate. The inspector flags omitted media and truncated text.
+
+## 0.5.2 · Preview changes
+
+- Show the original shell command for recognized Perch hooks, including the older SSH relay. Keep unfamiliar command lines intact.
+- Prefer completed relay records when a second identical command is still running. This helps preserve the live row during history refresh.
+
+## 0.5.1 · Preview changes
+
+- Inspect recorded tool inputs and results alongside terminal commands. Filter by type, including MCP, skill file reads, file changes and subagent events.
+- Expand repeated MCP queries to see individual results. An intervening wait remains visible without increasing the query count.
+- SSH activity uses a bounded history window. Results depend on what Codex recorded. Review masked details before sharing.
+
 ## 0.4.3 · Preview
 
 Changes since the 0.2.1 preview for Apple Silicon Macs running macOS 14 or later.

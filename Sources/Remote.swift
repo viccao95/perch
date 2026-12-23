@@ -22,7 +22,7 @@ func fetchRemote(_ profile:Profile)throws->[RemoteRepo]{
  let p=Process(),out=Pipe()
  p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
  let path=Data(profile.root.utf8).base64EncodedString()
- p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","UpdateHostKeys=no","-o","ConnectTimeout=7","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",profile.host,"python3 -I -B - "+path+" details "+Data((profile.host==Workspace.hostName && inside(profile.root,Workspace.path) ? Workspace.path:profile.root).utf8).base64EncodedString()]
+ p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7","-o","ControlMaster=no","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",profile.host,"python3 -I -B - "+path+" details "+Data((profile.host==Workspace.hostName && inside(profile.root,Workspace.path) ? Workspace.path:profile.root).utf8).base64EncodedString()]
  let f=Pipe()
  let script=Data(("perchEnglish="+InterfaceLanguage.python+"\n").utf8) + (try Data(contentsOf:url))
  p.standardInput=f;p.standardOutput=out;p.standardError=FileHandle.nullDevice

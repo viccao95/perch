@@ -20,7 +20,7 @@ func action(_ place:Place,_ args:[String:String])throws->Answer{
  let p=Process(),writer=Pipe(),reader=Pipe()
  if place.remote {
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
-  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=7","-o","ControlPath=none",Workspace.hostName,"/usr/bin/python3 -I -B -"]
+  p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7",Workspace.hostName,"/usr/bin/python3 -I -B -"]
  }else{p.executableURL=URL(fileURLWithPath:"/usr/bin/python3");p.arguments=["-I","-B","-"]}
  p.standardInput=writer;p.standardOutput=reader;p.standardError=FileHandle.nullDevice
  try p.run()
@@ -59,7 +59,7 @@ extension Model {
  }
  func useTool(_ index:Int){
   rail=false
-  if index==1 || index==2 || index==3 || index==7 || index==8 {extra=index;position();return}
+  if index==1 || index==2 || index==3 || index==7 {extra=index;position();return}
   extra=0
   if page==4 {dev.section=index==4 ? 2:index==5 ? 0:1;show(4)}
   else {show(index==4 ? 1:index==5 ? 3:0)}
@@ -311,8 +311,7 @@ struct ActivityStrip:View{
    tool(7,"shippingbox",tr("Docker 容器","Docker containers"))
    if m.file != nil && m.page != 4 {tool(6,"square.and.pencil",tr("编辑器","Editor"))}
    Divider().padding(.horizontal,6)
-   tool(8,"person.2",tr("子 Agent · 当前会话","Subagents · Current chat"))
-   tool(5,"waveform.path.ecg",tr("Agent 执行日志","Agent activity")).overlay(alignment:.topTrailing){
+   tool(5,"waveform.path.ecg",tr("工作流","Flow")).overlay(alignment:.topTrailing){
     if m.page==4 ? dev.rows.contains(where:{$0.code==nil}) : !m.live.isEmpty {Circle().fill(.green).frame(width:7,height:7)}
    }
    tool(3,"terminal",tr("交互终端 ⌘`","Interactive terminal ⌘`"))

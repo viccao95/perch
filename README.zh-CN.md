@@ -1,42 +1,53 @@
 <p align="center"><img src="Assets/Perch.png" width="96" alt="Perch 折纸鸟"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>在 Codex 对话旁，看清每个 Agent 正在执行什么。</strong></p>
+<p align="center"><strong>一眼看懂 Codex 在做什么、用了什么工具、何时需要你介入。</strong></p>
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases">下载 Mac 版</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.1">获取候选版源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
 </p>
 
-Perch 是一款为 Codex 设计的 macOS 原生侧边栏。当你从本机修复问题的对话切到 SSH 开发机上的任务时，文件树、Git 变更和 Agent 活动会跟着切到对应的项目。
+Perch 是常驻菜单栏的 macOS 原生侧边栏。它跟随当前 Codex 对话，在本机和 SSH 开发机之间切换，把命令、技能、MCP 调用和子任务排成一条时间线。你可以直接查看文件和 Git 变更，点开某一步核对输入、输出和回传给模型的内容。
 
-**预览版 0.4.3** · Apple Silicon · macOS 14 及以上 · 简体中文和英文界面 · [MIT 许可证](LICENSE)
+**1.0.0-rc.1 · 源码候选版** · Apple Silicon · macOS 14 及以上 · 简体中文和英文界面 · [MIT 许可证](LICENSE)
 
-## 从一条命令追到测试结果
+## 最后一条命令成功了，整轮任务就成功了吗？
 
-Finch 在跑搜索测试，Robin 同时审查空状态。展开 Finch 看测试结果逐条出现，点开之前的强制推送查看风险原因，再点「跟随最新」回到正在执行的测试。
+模拟项目 Orbit 展示了两个容易漏掉的细节。最后一条命令成功了，前面却有一次文件读取失败。另一次，12 项测试全部通过之后，Codex 又改了代码。工作流会提示「最新改动待复测」，并保留之前的验证记录。
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="360" alt="Orbit 演示中，查看子 Agent 的实时输出、固定一条强制推送命令，再恢复跟随测试结果"></p>
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="680" alt="模拟项目的读取分组、失败提醒、修改记录和复测结果"></p>
 
-**0.4.3 新增** · 自动发现工作区内嵌套的 Git 仓库，从 Git 面板直达 GitHub 拉取请求和 Actions。[查看自 0.2.1 以来的更新](CHANGELOG.zh-CN.md)。
+- **正在做什么**　对话切换时，文件、Git 和工作流一起跟随本机或 SSH 项目。相邻重复操作会合并，展开可看每次调用。
+- **用了什么**　查看技能、MCP 和子任务。点开详情，对照模型请求、执行步骤和回传内容。
+- **是否需要介入**　定位失败记录，检查重复查询或长时间无输出的任务。固定感兴趣的步骤，点「跟随最新」回到现场。
 
-- **切换对话，项目跟着切换。** Perch 根据当前选中的 Codex 会话匹配工作区。想留在某个项目里排查问题，可以关闭「自动跟随」并手动选择。
-- **每个子 Agent 都有自己的执行记录。** 展开查看任务、状态、命令和输出。启用并信任转发脚本后，支持的命令还在运行时就能看到标准输出和错误输出。
-- **看完改动，直接编辑。** 在文件树中搜索，打开多个带语法高亮的标签页，查看 Git 差异，修改本地或远程文件。保存远程文件前会检查是否有其他改动，避免覆盖。
-- **遇到报错，现场排查。** 在项目目录打开交互式终端，查看 Docker 容器和服务日志，同时保留 Codex 对话。
-- **随窗口移动，随时收起。** 侧栏可以吸附在 Codex 左右两侧，跟随系统切换深浅色。按 **⌥⌘B** 显示或隐藏，也可以点击菜单栏的折纸鸟。
+[查看版本变更](CHANGELOG.zh-CN.md) · 所有演示均使用模拟数据。
 
-| 工作区与实时终端 | 子 Agent 执行详情 |
-| :---: | :---: |
-| <img src="Assets/zh-Hans/files.png" width="310" alt="Orbit 文件树和正在执行的测试"> | <img src="Assets/zh-Hans/agents.png" width="310" alt="Finch 的测试结果逐条出现，Robin 已完成审查"> |
-| **固定命令并查看风险** | **恢复跟随最新结果** |
-| <img src="Assets/zh-Hans/risk.png" width="310" alt="强制推送执行成功，仍提示可能覆盖远程历史"> | <img src="Assets/zh-Hans/timeline.png" width="310" alt="分组执行日志显示四项测试全部通过"> |
+## 安装候选版
 
-截图和动图均由 Perch 侧栏组件配合模拟数据生成。
+仅提供源码，尚无经过 Apple 公证的安装包。需要 Apple 芯片的 Mac、macOS 14 或更新版本、Xcode 命令行工具及 `/usr/bin/python3`。如未安装命令行工具，先运行 `xcode-select --install`，安装完成后再继续。已有 Perch 用户请先保存草稿并退出旧版。
 
-## 快速上手
+```sh
+git clone --depth 1 --branch v1.0.0-rc.1 https://github.com/viccao95/perch.git perch-rc1
+cd perch-rc1
+bash build.sh
+open build/Perch.app
+```
 
-1. 前往[版本发布页](https://github.com/viccao95/perch/releases)，下载 arm64 版 DMG 和配套的校验文件。以 0.4.3 为例，在下载目录运行 `shasum -a 256 -c Perch-0.4.3-arm64.dmg.sha256`。
-2. 校验通过后打开镜像，把 Perch 拖入「应用程序」。预览版使用临时签名，尚未经过 Apple 公证。如果系统阻止启动，可以按下方说明从源码构建。
-3. 启动后点击菜单栏的折纸鸟。需要精确跟随窗口时，选择「设置 → 改善窗口跟随」，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Perch。重新构建后可能需要重新授权。
-4. 在 Codex 打开可信的测试项目，编辑前核对侧栏顶部的项目名。点击双人图标查看子 Agent。默认显示会话中已记录的事件，可能存在延迟或缺失。Codex 更新内部会话格式后，部分功能可能需要适配。
+也可下载[源码压缩包](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.1.zip)，解压后在项目目录运行最后两行。应用显示的基础版本号为 `1.0.0`。建议在固定位置运行。默认临时签名可能导致重建后需要重新授权，详见下方签名说明。
+
+1. 启动后在菜单栏找到小鸟图标。
+2. 打开 Codex 对话或选择本机目录。点击菜单栏小鸟 →「使用引导与更新」可重新打开引导。已有配置的用户升级后无需重新设置。
+3. 切到 Codex，打开「工作流」，查看最近一轮的操作。
+4. 如需精确跟随窗口，点「打开设置」，在「隐私与安全性 → 辅助功能」中开启 Perch，返回引导查看状态。也可以跳过，手动选项目。SSH 和实时转发均为可选项，编辑前请核对项目路径。
+
+<p align="center"><img src="Assets/zh-Hans/setup.png" width="500" alt="首次启动引导和可选权限"></p>
+
+## 更新与恢复
+
+候选版不会通过稳定版通道分发。正式版 1.0.0 发布后请手动安装。默认每天向 GitHub 查询一次公开稳定版，不发送对话、文件或 SSH 设置。可关闭自动检查，随时点「检查更新」。若网络异常或 GitHub 限流，可稍后重试或直接查看发布页。
+
+确认后才下载。安装前检查版本、SHA-256、应用标识和签名证书。请先保存草稿、结束终端任务。签名不同或无法验证时，应用只提供发布页入口。公开临时签名包需手动处理。本机固定签名用户请继续用原证书和原路径构建，以保留辅助功能授权。
+
+应用内升级会在应用旁的隐藏目录 `.Perch-backup-…` 保留 `Previous.app`。如需回退，请退出 Perch，移走新版，将备份改名为 `Perch.app` 并放回原路径。
 
 ## GitHub 与 GitLab
 
@@ -44,9 +55,21 @@ Finch 在跑搜索测试，Robin 同时审查空状态。展开 Finch 看测试�
 
 Perch 从本机或开发机的 Git 配置读取 origin。GitHub 仓库可打开项目主页、拉取请求、Actions、问题和当前分支。GitLab 仓库保留合并请求和流水线入口。链接在浏览器中打开，拉取和推送沿用仓库所在机器上的 Git 凭据。
 
+## 查看对话活动
+
+本机和 SSH 开发机默认使用时间线。顶部显示当前操作和工具，固定历史输出时仍能看到最新进度。点击右上角「时间线」切换到开发者模式，查看调用名称、时间和编号。再点「开发者」返回，选择会自动保存。
+
+时间线会折叠与终端命令关联的已返回 exec 调用。通过「流程」查看原始请求和回传。搜索和筛选会查找全部记录。
+
+打开「工作流」，按对话轮次和步骤查看命令与工具调用。展开连续重复的调用，可以逐次检查输入和输出。选择「MCP」可单独查看连接器调用，选择「工具」查看 `exec` 和 `wait` 等调用，选择「Skill」查看每轮点名、指令注入、文件读取和回传标头。展开技能可查看脱敏指令和同轮后续活动。可用列表中的技能不会自动计为已使用。
+
+本机和 SSH 开发机都依赖 Codex 写入的会话记录。工具结果在写入后显示，内容可能被截断。读取技能说明文件只能确认发生了读取，无法确认技能已执行完毕。Perch 会遮盖常见凭据，分享前仍请检查内容。
+
+选择活动后点「流程」，可以对照模型请求、调用期间的活动和记录中回传给模型的文本。展开活动能查看该操作自己的结果。请求与返回按调用 ID 配对。时间重叠只能说明同时发生。历史缺失、非文本片段和长度限制都可能影响显示，无法由此判断模型之后采用了哪些信息。
+
 ## 跟随命令输出
 
-点击命令可固定查看这次调用的输出。点击「跟随最新」会清除搜索和风险筛选，切回最新执行中的命令，并滚动到输出末尾。如果没有命令正在执行，则展示最近一条记录。「跟随中」表示已恢复自动选择。子 Agent 详情也提供相同按钮，切换命令不会改变对话跟随设置。
+活动列表从上往下读，最新记录在底部。点击一条记录可固定查看。「跟随最新」会清除搜索和筛选，并滚动至最新活动与输出末尾。「流程」从上到下依次展示 ① 模型请求、② 执行步骤、③ 回传模型。此操作不影响对话跟随。
 
 ## 查看风险命令
 
@@ -79,23 +102,12 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 3. 点击「测试连接」只读检查目录和 Git。保存后重新打开 Perch。别名和路径保存在本机偏好设置中，清除配置后重启生效。
 4. 在 Codex 中选择相同的 SSH 别名。Perch 每次请求会通过 SSH 发送内置 Python 辅助脚本。工作区范围限制远程文件和 Git 操作，交互式终端与 Docker 仍具有 SSH 用户的权限。使用容器功能需要可用的 Docker 命令行工具。
 
-## 从源码构建
-
-安装 Xcode 命令行工具，并确认 `/usr/bin/python3` 可用。
-
-```sh
-git clone https://github.com/viccao95/perch.git
-cd perch
-./build.sh
-open build/Perch.app
-```
-
-### 本机构建时保留辅助功能权限
+## 本机构建时保留辅助功能权限
 
 每次升级都使用同一代码签名身份和应用 ID。在本机将代码签名证书的 40 位 SHA-1 指纹单独写入一行，保存到 `~/Library/Application Support/Perch/signing-id`。指纹只用于选择证书，私钥保留在钥匙串中。也可以在每次构建时设置 `PERCH_SIGNING_ID`。已配置的身份无法签名时，构建会停止。
 
 从临时签名迁移时可能需要重新授权一次。未配置签名身份时默认使用临时签名。用 GitHub 发布包覆盖本机签名版可能需要重新授权。已获辅助功能权限的签名身份只应用于可信源码。
 
-运行 `python3 -m unittest discover -s Tests -v` 和 `bash Tests/run-swift.sh` 执行测试。运行 `./package.sh` 在 `build/` 目录生成 DMG 和校验文件。GitHub Actions 会构建拉取请求和主分支提交。主分支首次成功构建新版本时会创建预发布版本。匹配的版本标签也可触发发布，手动运行只生成构建产物。
+运行 `python3 -m unittest discover -s Tests -v` 和 `bash Tests/run-swift.sh` 执行测试。运行 `./package.sh` 在 `build/` 目录生成 DMG 和校验文件。GitHub Actions 仅构建测试包，不会自动发布。正式包由维护者在配有 Developer ID 和公证凭据的 Mac 上运行 `./package.sh --public` 生成。公开发行前请核对[发布清单](docs/testing/release.md)。
 
 Perch 是独立开源项目。详见 [MIT 许可证](LICENSE)及内置终端组件 [xterm.js](Sources/Terminal/xterm-LICENSE) 和 [fit 插件](Sources/Terminal/addon-fit-LICENSE) 的许可声明。

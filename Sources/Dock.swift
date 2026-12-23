@@ -163,6 +163,8 @@ extension Model:NSMenuDelegate {
   menu.addItem(withTitle:"Perch · "+status,action:nil,keyEquivalent:"")
   add((hidden || !panel.isVisible ? tr("显示","Show"):tr("隐藏","Hide"))+(hotOK ? "     ⌥⌘B":""),1)
   add(tr("自动跟随 Codex 对话","Follow active Codex chat"),4,autoProject)
+  add(tr("使用引导与更新…","Setup & Updates…"),15)
+  add(updates.title,16)
   add(tr("添加项目…","Add project…"),7)
   add(tr("SSH 开发机与 GitHub / GitLab…","SSH & GitHub / GitLab…"),9)
   menu.addItem(.separator())
@@ -202,11 +204,10 @@ extension Model:NSMenuDelegate {
   case 3:left.toggle();ud.set(left,forKey:"dockOnLeft")
   case 4:setAutomatic(!autoProject)
   case 14:editWorkspace();return
+  case 15:showSetup();return
+  case 16:showSetup();updates.check(force:true);return
   case 13:keepVisible.toggle();ud.set(!keepVisible,forKey:"hideWhenInactive")
-  case 5:
-   let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-   _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-   NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!);return
+  case 5:requestTracking();return
   case 6:
    do{
     let service=SMAppService.mainApp

@@ -45,8 +45,7 @@ struct Sidebar:View {
       .overlay(alignment:.bottomTrailing){if m.page != 4,changeCount>0 {Text("\(changeCount)").font(.system(size:9)).padding(2).background(.orange,in:Capsule()).offset(x:6,y:6)}}
      if m.page != 4 && m.file != nil {icon("doc.text",tr("编辑","Edit")){m.show(2)}}
      icon("server.rack",tr("SSH 开发机","SSH host")){m.manualHost(true)}
-     icon("person.2",tr("子 Agent · 当前会话","Subagents · Current chat")){m.useTool(8)}
-     icon("terminal",tr("终端","Terminal")){if m.page==4 {m.dev.section=0;m.show(4)}else{m.show(3)}}
+     icon("waveform.path.ecg",tr("工作流","Flow")){m.openFlow()}
      if m.page != 4,let e=last {dot(e)}
      Spacer(minLength:0)
      icon("chevron.down",tr("隐藏","Hide")){m.toggle()}
@@ -74,7 +73,6 @@ struct Sidebar:View {
        Text(tr("未匹配时可关闭上方的自动跟随，手动选择会话。","Turn off Auto-follow above to select a session manually.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
       }.padding()
      }
-     else if m.extra==8 {AgentPane(dev:m.dev)}
      else if m.extra==7 {DockerPane(place:m.place,dev:m.dev).id(m.place.key)}
      else if m.extra==3 {ShellPane(pool:m.shells,place:m.place)}
      else if m.extra>0 {Lookup(place:m.place,content:m.extra==2).id(m.place.key+String(m.extra))}
@@ -160,8 +158,8 @@ struct TerminalPane:View {
    if let session=m.session,let feed=m.feed,feed.url==session,let start=value.started {item.trace=feed.points.context(at:start) ?? Trace()}
    return item
   }
-  let records=live+(m.demo.map{[$0]} ?? [])+Array((m.feed?.entries ?? []).reversed())
-  CommandTimeline(records:records,local:true,empty:tr("暂无命令记录","No commands yet")).id(m.session?.path ?? m.active?.path ?? "")
+  let records=(m.demo.map{[$0]} ?? [])+Entry.mergeRelay(live,history:m.feed?.entries ?? [])
+  CommandTimeline(records:records,local:true,empty:tr("暂无活动记录","No activity yet"),progress:m.demo==nil ? m.feed?.progress ?? TurnProgress():TurnProgress()).id(m.session?.path ?? m.feed?.url.path ?? m.active?.path ?? "")
  }
 }
 
@@ -172,7 +170,7 @@ struct FollowLatest:View {
  var body:some View {
   Button(action:resume){
    HStack(spacing:4){
-    Image(systemName:active ? "waveform":"arrow.up.to.line")
+    Image(systemName:active ? "waveform":"arrow.down.to.line")
     Text(active ? tr("跟随中","Following"):tr("跟随最新","Follow latest"))
    }.font(.system(size:11,weight:.medium)).fixedSize()
     .padding(.horizontal,7).frame(height:23)
@@ -185,122 +183,80 @@ struct FollowLatest:View {
 struct CommandTimeline:View {
  @EnvironmentObject var m:Model
  let records:[Entry],local:Bool,empty:String
+ var progress=TurnProgress()
+ var quietDelay:Duration = .seconds(300)
+ @State private var quiet:FlowSummary.OutputWatch?
+ @State private var chosenChild:String?
  @State private var q=""
+ @State private var limit=240
+ @State private var searchOpen=false
+ @State private var filtersOpen=false
+ private var scope:String {m.place.key+"|"+(local ? m.session?.path ?? m.feed?.url.path ?? "":m.dev.chosen?.id ?? "")}
+ private var teamTurn:String? {
+  get {m.subtasks.scope==scope ? m.subtasks.turn:nil}
+  nonmutating set {chosenChild=nil;m.subtasks=SubtaskSelection(scope:scope,turn:newValue)}
+ }
  @State private var focus=CommandFocus()
  @State private var disclosure=[String:Bool]()
  @State private var reset=0
  @State private var risksOnly=false
+ @State private var kind:ActivityKind?=CommandLine.arguments.contains("--show-skill") ? .skill:nil
+ @Environment(\.colorScheme) private var appearance
+ @AppStorage("perch.activity.developer") private var developer=false
+ @State private var workflow=CommandLine.arguments.contains("--show-flow")
+ private var compact:Bool {!developer && q.isEmpty && kind==nil && !risksOnly}
  private func header(_ key:String,_ label:String,_ rows:[Entry],_ expanded:Bool,_ level:Int)->some View {
   let live=rows.contains{$0.running}
   let risks=rows.compactMap{$0.risk}
-  let failures=rows.filter{!$0.running && $0.status != "0" && $0.status != "completed"}.count
+  let failures=rows.filter{$0.failed}.count
   return Button{
    withAnimation(.easeOut(duration:0.13)){disclosure[key] = !expanded}
   }label:{
    HStack(spacing:5){
     Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:9,weight:.semibold)).frame(width:10)
-    Image(systemName:level==0 ? "bubble.left":"terminal").font(.system(size:11))
+    Image(systemName:level==0 ? "bubble.left":"list.bullet.indent").font(.system(size:11))
     Text(verbatim:label).fontWeight(level==0 ? .semibold:.regular).lineLimit(1)
     Spacer(minLength:0)
     if live {Text("LIVE").font(.caption2).foregroundStyle(.green)}
     if let top=risks.max(by:{$0.level.rawValue<$1.level.rawValue}) {
      Label(String(risks.count),systemImage:top.symbol).font(.caption2).foregroundStyle(top.tint)
-      .fixedSize().help(tr("有风险的命令","Flagged commands")+" · "+String(risks.count))
+      .fixedSize().help(tr("风险活动","Flagged activities")+" · "+String(risks.count))
     }
     if failures>0 {Label(String(failures),systemImage:"exclamationmark.circle").font(.caption2).foregroundStyle(.red).fixedSize().help(tr("执行失败或中断","Failed or interrupted")+" · "+String(failures))}
     Text(String(rows.count)).monospacedDigit().font(.caption).foregroundStyle(.secondary)
    }.padding(.horizontal,5).frame(height:26).contentShape(Rectangle())
   }.buttonStyle(.plain).help(label+" · "+key)
  }
- private func commandRow(_ r:Entry,_ focused:String?)->some View {
-  let statusColor:Color = r.running ? .green : (r.status=="0" || r.status=="completed" ? .secondary : .red)
-  let prefix = r.risk.map{$0.summary+"\n"} ?? ""
-  let hint = prefix + r.time+" · "+r.id+"\n"+r.cmd
-  return Button{focus.pinned=r.id}label:{
-       HStack(spacing:5){
-        Image(systemName:r.running ? "terminal.fill":"terminal").foregroundStyle(statusColor)
-        if let risk=r.risk {Image(systemName:risk.symbol).foregroundStyle(risk.tint).accessibilityLabel(risk.summary)}
-        if focus.pinned==r.id {Image(systemName:"pin.fill").foregroundStyle(blue).help(tr("已固定此命令","Pinned command"))}
-        Text(verbatim:r.cmd).foregroundStyle(r.risk?.tint ?? Color.primary).lineLimit(1).truncationMode(.tail)
-        Spacer(minLength:0)
-        Text(r.running ? "LIVE":r.elapsed).monospacedDigit().font(.caption).foregroundStyle(r.running ? Color.green:.secondary)
-       }.padding(.horizontal,6).frame(height:25).background(focused==r.id ? blue.opacity(0.13):Color.clear,in:RoundedRectangle(cornerRadius:5)).contentShape(Rectangle())
-      }.buttonStyle(.plain).help(hint)
- }
- private func branch(_ group:TraceGroup,_ focused:String?,_ isFirst:Bool)->some View {
-  let hasStep = !group.label.isEmpty
-  let expanded = !hasStep || (disclosure[group.id] ?? (!q.isEmpty || isFirst || group.entries.contains{$0.running || $0.id==focused || ($0.status != "0" && $0.status != "completed")}))
-  return VStack(alignment:.leading,spacing:0){
-   if hasStep {header(group.id,group.label,group.entries,expanded,1).foregroundStyle(.secondary)}
-   if expanded {
-    VStack(alignment:.leading,spacing:1){
-     ForEach(group.entries){r in
-      commandRow(r,focused)
-     }
-    }.padding(.leading,7).overlay(alignment:.leading){Rectangle().fill(Color.secondary.opacity(0.24)).frame(width:1)}.padding(.leading,hasStep ? 10:3)
-   }
-  }.padding(.leading,9)
- }
- private func tree(_ turns:[TraceTurn],_ focused:String?)->some View {
-  ScrollViewReader{proxy in
-   ScrollView{
-    LazyVStack(alignment:.leading,spacing:2){
-     Color.clear.frame(height:0).id("top")
-     ForEach(turns){turn in
-      let rows=turn.groups.flatMap{$0.entries}
-      let first=turn.id==turns.first?.id
-      let expanded=disclosure[turn.id] ?? (!q.isEmpty || first || rows.contains{$0.running || $0.id==focused})
-      header(turn.id,turn.title,rows,expanded,0)
-      if expanded {
-       ForEach(turn.groups){group in
-        branch(group,focused,first && group.id==turn.groups.first?.id)
-       }
-      }
-     }
-    }.padding(.horizontal,6)
-   }.onChange(of:reset){_,_ in proxy.scrollTo("top",anchor:.top)}
-  }
- }
- var body:some View {
-  let turns=TraceTurn.make(risksOnly ? records.filter{$0.risk != nil}:records,query:q)
-  let ids=Set(turns.flatMap{$0.groups}.flatMap{$0.entries}.map{$0.id})
-  let rows=records.filter{ids.contains($0.id)}
-  let item=focus.current(rows)
+ private func inspect(_ e:Entry)->some View {
   VStack(spacing:0){
-   HStack{
-    TextField(tr("搜索","Search"),text:$q).textFieldStyle(.roundedBorder).help(tr("搜索任务、命令、输出或 ID","Find task, command, output or ID"))
-    Button{risksOnly.toggle();focus.resume();disclosure=[:];reset+=1}label:{
-     Image(systemName:risksOnly ? "exclamationmark.triangle.fill":"exclamationmark.triangle")
-      .foregroundStyle(risksOnly ? Color.orange:Color.secondary)
-      .frame(width:22,height:22).contentShape(Rectangle())
-    }.buttonStyle(.plain).help(risksOnly ? tr("显示所有命令","Show all commands"):tr("只看风险命令","Show flagged commands only"))
-    FollowLatest(active:focus.automatic && q.isEmpty && !risksOnly,filtered:!q.isEmpty || risksOnly){
-     focus.resume();disclosure=[:];q="";risksOnly=false;reset+=1
-    }
-    if local {Menu{
-     Button(tr("测试实时输出（4 秒）","Test live output (4s)")){focus.resume();q="";risksOnly=false;m.testStream()}.disabled(m.demoRunning || m.active==nil)
-     if m.demo != nil {Button(tr("清除测试记录","Clear test history")){m.demo=nil}}
-     Button(tr("启用项目实时追踪…","Enable live tracking…")){m.setup(true)}
-     Button(tr("移除项目实时追踪…","Remove live tracking…")){m.setup(false)}
-     Divider()
-     Button(tr("跟随最近会话","Follow recent session")){m.setAutomatic(false);m.session=nil;focus.resume()}
-     ForEach(m.feeds,id:\.url){f in Button(String(f.task.prefix(22))+" · "+f.url.lastPathComponent.suffix(10)){m.setAutomatic(false);m.session=f.url;focus.resume()}}
-    }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()}
-   }.padding(9)
-   if let e=item {
-    GeometryReader{g in
-     VStack(spacing:0){
-      tree(turns,e.id).font(.system(size:12)).frame(height:g.size.height*0.48)
-      Divider()
       HStack(spacing:5){
-       Text("#"+e.shortID).help(e.id).textSelection(.enabled)
-       if !e.time.isEmpty {Text(e.time).lineLimit(1)}
-       Text(e.running ? "LIVE · "+e.elapsed:"exit "+e.status).lineLimit(1)
+       if let skill=e.skill {
+        Label(skill.name,systemImage:"book.closed").lineLimit(1)
+        Spacer()
+        Text(skill.status).foregroundStyle(blue)
+       } else {
+       if developer {Text("#"+e.shortID).help(e.id).textSelection(.enabled)}
+       else {Text(e.running ? tr("实时输出","Live output"):e.kind.label).fontWeight(.medium).lineLimit(1)}
+       Button {
+        workflow.toggle()
+       } label:{
+        Text(workflow ? tr("详情","Details"):tr("流程","Flow")).fixedSize()
+         .foregroundStyle(blue).padding(.horizontal,5).padding(.vertical,3)
+         .background(blue.opacity(0.1),in:RoundedRectangle(cornerRadius:4))
+       }.buttonStyle(.plain).help(tr("查看模型请求、执行记录与回传","Inspect request, execution and return"))
+       if developer && !workflow && !e.time.isEmpty {Text(e.time).lineLimit(1).layoutPriority(-1)}
+       if !e.running || developer {Text(e.resultLabel).lineLimit(1)}
        Spacer(minLength:0)
-       Button{copyText(e.cmd)}label:{Image(systemName:"doc.on.doc")}.help(tr("复制命令","Copy command"))
+       if !workflow {
+       Button{copyText(e.input)}label:{Image(systemName:"doc.on.doc")}.help(tr("复制输入","Copy input"))
        Button{copyText(e.output)}label:{Image(systemName:"doc.on.clipboard")}.help(tr("复制输出","Copy output"))
+       }
+       }
       }.font(.system(size:11)).padding(9)
       if let risk=e.risk {RiskNotice(risk:risk).padding(.horizontal,6).padding(.bottom,4)}
+      if workflow || e.skill != nil {WorkflowInspector(selection:e,records:records,following:focus.automatic,reset:reset).id(e.id)}
+      else if let detail=e.detail {ActivityInspector(entry:e,detail:detail,following:focus.automatic,reset:reset).id(e.id)}
+      else {
       ScrollViewReader{proxy in
        ScrollView{
         VStack(alignment:.leading,spacing:9){
@@ -308,18 +264,269 @@ struct CommandTimeline:View {
          Text(verbatim:e.output.isEmpty ? tr("等待输出…","Waiting for output…"):e.output.replacingOccurrences(of:"\u{1b}\\[[0-9;]*m",with:"",options:.regularExpression))
          Color.clear.frame(height:1).id("end")
         }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(10)
-       }.id(e.id)
+       }.id(e.id).environment(\.colorScheme,developer ? .dark:appearance)
         .onChange(of:e.id,initial:true){_,_ in if focus.automatic {proxy.scrollTo("end",anchor:.bottom)}}
         .onChange(of:reset){_,_ in if focus.automatic {proxy.scrollTo("end",anchor:.bottom)}}
         .onChange(of:e.output){_,_ in if focus.automatic {proxy.scrollTo("end",anchor:.bottom)}}
-      }.background(Color(nsColor:.textBackgroundColor))
+      }.background(developer ? Color(red:0.13,green:0.15,blue:0.18):Color(nsColor:.textBackgroundColor))
+      }
+  }.font(.system(size:11,design:.monospaced))
+ }
+ private func team(_ group:AgentGroup,_ turn:String)->some View {
+  let open=teamTurn==turn
+  return VStack(alignment:.leading,spacing:4){
+   Button{
+    focus.resume()
+    teamTurn=open ? nil:turn
+   }label:{
+    HStack(spacing:8){
+     Image(systemName:"person.2").foregroundStyle(blue)
+     VStack(alignment:.leading,spacing:3){
+      Text(tr("子任务","Subtasks")).fontWeight(.semibold)
+      Text(group.summary).font(.system(size:11)).foregroundStyle(.secondary)
+     }
+     Spacer()
+     Image(systemName:open ? "chevron.down":"chevron.right").font(.caption)
+    }.padding(7).contentShape(Rectangle())
+   }.buttonStyle(.plain).accessibilityIdentifier("perch.team."+String(turn.suffix(8)))
+   if open {
+    if let id=chosenChild,group.ids.contains(id) {
+     Button(tr("查看本轮全部子任务","Show all subtasks")){chosenChild=nil}.font(.caption)
+     AgentBranch(branches:[id],dev:m.dev).id(id)
+    }else{AgentBranch(branches:group.ids,dev:m.dev).id(turn)}
+   }
+  }.background(blue.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
+ }
+ @ViewBuilder private func linearRows(_ rows:[Entry],_ turn:String,_ focused:String?) -> some View {
+  let group=AgentGroup(rows)
+  if group.ids.isEmpty {
+   ForEach(ActivityBatch.make(rows,compact:compact)){item in batch(item,focused)}
+  } else {
+   let anchor=rows.first{$0.childID != nil}?.id
+   let simple=rows.filter{row in
+    if row.childID != nil {return row.id==anchor || focus.pinned==row.id || row.failed || row.risk != nil}
+    return !(compact && row.id != focus.pinned && !row.running && row.isModelCall && !row.failed && row.risk==nil && ["spawn_agent","wait_agent","list_agents"].contains(row.cmd))
+   }
+   ForEach(ActivityBatch.make(simple,compact:compact)){item in
+    if item.id==anchor {team(group,turn).id("team/"+turn)}
+    if item.id != anchor || focus.pinned==anchor || item.rows.first?.failed==true || item.rows.first?.risk != nil {batch(item,focused)}
+   }
+  }
+ }
+ @ViewBuilder private func commandRow(_ r:Entry,_ focused:String?,repeated:Bool=false)->some View {
+  let open = !developer && teamTurn==nil && (focus.pinned==r.id || (focus.automatic && r.running && r.kind == .terminal && focused==r.id))
+  let hint:String = (r.risk.map{$0.summary+"\n"} ?? "")+r.time+" · "+r.id+"\n"+r.cmd
+  let identifier = r.running && r.kind == .terminal ? "perch.live-command":"perch.activity"
+  Button{
+   teamTurn=nil
+   if !developer && focus.pinned==r.id {focus.resume()} else {focus.pin(r)}
+  }label:{
+   ActivityLine(row:r,developer:developer,selected:focused==r.id,pinned:focus.pinned==r.id,repeated:repeated)
+  }.id(r.id).buttonStyle(.plain).accessibilityIdentifier(identifier).help(hint)
+  if open {
+   inspect(r).frame(height:workflow || r.skill != nil ? 390:r.detail != nil ? 245:205)
+    .background(Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:8))
+  }
+ }
+ @ViewBuilder private func batch(_ batch:ActivityBatch,_ focused:String?)->some View {
+  if let first=batch.rows.first {
+   if batch.rows.count==1 {commandRow(first,focused)}
+   else {
+    let key="repeat/"+batch.id
+    let open=disclosure[key] ?? batch.children.contains{$0.id==focus.pinned}
+    let contains=batch.children.contains{$0.id==focused}
+    Button{
+     disclosure[key] = !open
+     if first.kind == .mcp && focus.automatic && !open && !contains,let last=batch.rows.last {focus.pin(last)}
+    }label:{
+     ActivityLine(row:first,developer:developer,selected:contains && !open,pinned:contains && !open && !focus.automatic,count:batch.rows.count,open:open,anyFailed:batch.rows.contains{$0.failed},last:batch.rows.last)
+    }.buttonStyle(.plain).help(first.cmd).accessibilityIdentifier("perch.batch."+first.shortID)
+    if open {
+     ForEach(batch.children){r in commandRow(r,focused,repeated:true).padding(.leading,10)}
+    }
+   }
+  }
+ }
+ private func branch(_ group:TraceGroup,_ focused:String?,_ isLatest:Bool)->some View {
+  let hasStep = !group.label.isEmpty
+  let expanded = !hasStep || (disclosure[group.id] ?? (!q.isEmpty || isLatest || group.entries.contains{$0.running || $0.id==focused || $0.failed}))
+  return VStack(alignment:.leading,spacing:0){
+   if hasStep {header(group.id,group.label,group.entries,expanded,1).foregroundStyle(.secondary)}
+   if expanded {
+    VStack(alignment:.leading,spacing:1){
+     ForEach(ActivityBatch.make(group.entries)){grouped in
+      batch(grouped,focused)
+     }
+    }.padding(.leading,7).overlay(alignment:.leading){Rectangle().fill(Color.secondary.opacity(0.24)).frame(width:1)}.padding(.leading,hasStep ? 10:3)
+   }
+  }.padding(.leading,9)
+ }
+ private func tree(_ turns:[TraceTurn],_ focused:String?,earlier:Int=0)->some View {
+  ScrollViewReader{proxy in
+   ScrollView{
+    LazyVStack(alignment:.leading,spacing:2){
+     if earlier>0 {
+      Button{limit=max(limit,records.count-earlier)+240}label:{
+       let older=records.suffix(earlier)
+       let flagged=older.contains{$0.risk != nil || $0.failed}
+       Label(tr("加载更早的活动","Load earlier activity")+" · "+String(earlier),systemImage:flagged ? "exclamationmark.triangle":"chevron.up")
+        .font(.caption).foregroundStyle(flagged ? Color.orange:blue).frame(maxWidth:.infinity).padding(.vertical,6)
+      }.buttonStyle(.plain).accessibilityIdentifier("perch.earlier")
+     }
+     ForEach(turns){turn in
+      let rows=turn.groups.flatMap{$0.entries}
+      let latest=turn.id==turns.last?.id
+      let expanded=disclosure[turn.id] ?? (!q.isEmpty || latest || teamTurn==turn.id || rows.contains{$0.running || $0.id==focused})
+      let partial=earlier>0 && turn.id==turns.first?.id && records[records.count-earlier].trace.turn==rows.first?.trace.turn
+      header(turn.id,(partial ? tr("部分 · ","Partial · "):"")+turn.title,rows,expanded,0)
+      if expanded {
+       if developer {
+        ForEach(turn.groups){group in
+         branch(group,focused,latest && group.id==turn.groups.last?.id)
+        }
+       } else {
+        linearRows(rows,turn.id,focused)
+       }
+      }
+     }
+     Color.clear.frame(height:1).id("latest")
+    }.padding(.horizontal,6)
+   }
+   .onChange(of:reset,initial:true){_,_ in
+    if focus.automatic && teamTurn==nil {proxy.scrollTo("latest",anchor:.bottom)}
+    else if !developer,let turn=teamTurn {proxy.scrollTo("team/"+turn,anchor:.top)}
+    else if !developer,let id=focus.pinned {proxy.scrollTo(id,anchor:.top)}
+   }
+   .onChange(of:focus.pinned){_,id in if let id,!developer {proxy.scrollTo(id,anchor:.top)}}
+   .onChange(of:teamTurn){_,turn in
+    if let turn {proxy.scrollTo("team/"+turn,anchor:.top)}
+   }
+   .onChange(of:developer){_,_ in if let focused,!focus.automatic {proxy.scrollTo(focused,anchor:.center)}}
+   .onChange(of:workflow){_,_ in if focus.automatic && teamTurn==nil {proxy.scrollTo("latest",anchor:.bottom)}}
+
+  }
+ }
+ private func reveal(_ row:Entry,asFailure:Bool=false){
+  if kind != nil || !q.isEmpty || risksOnly {
+   kind=nil;q="";risksOnly=false
+   DispatchQueue.main.async {showEvidence(row,asFailure:asFailure)}
+   return
+  }
+  showEvidence(row,asFailure:asFailure)
+ }
+ private func showEvidence(_ row:Entry,asFailure:Bool){
+  let turn=row.trace.turn.isEmpty ? "unknown":row.trace.turn
+  disclosure=[turn:true]
+  focus.resume()
+  teamTurn=asFailure || row.childID==nil ? nil:turn
+  if !asFailure,let id=row.childID {
+   chosenChild=id;m.subtasks.children=[id]
+  }else{
+   workflow=true
+   focus.pin(row)
+  }
+  reset+=1
+ }
+ private func noticeButton(_ notice:FlowSummary.Notice)->some View {
+  let tint:Color=notice.informational ? blue:.orange
+  return Button{reveal(notice.row)}label:{
+     HStack(spacing:7){
+      Image(systemName:notice.informational ? "info.circle":"exclamationmark.triangle.fill").foregroundStyle(tint)
+      VStack(alignment:.leading,spacing:2){
+       Text(verbatim:notice.title).fontWeight(.semibold).lineLimit(2)
+       if notice.missingLine {
+        Text(tr("回传记录中未见错误原文","Error line absent from return")).foregroundStyle(.secondary)
+       }else{Text(verbatim:notice.row.cmd).foregroundStyle(.secondary).lineLimit(1)}
+      }
+      Spacer(minLength:0)
+      Image(systemName:"chevron.right").foregroundStyle(.secondary)
+     }.font(.system(size:11.5)).padding(8).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
+    }.buttonStyle(.plain).padding(.horizontal,7).padding(.top,4).accessibilityIdentifier("perch.notice")
+ }
+ var body:some View {
+  let window=compact && teamTurn==nil ? ActivityPresentation.recent(records,limit:limit,pinned:focus.pinned):records
+  let presented=compact ? ActivityPresentation.linear(window,pinned:focus.pinned):records
+  let filtered=ActivityPresentation.ofKind(kind,in:risksOnly ? presented.filter{$0.risk != nil}:presented)
+  let turns=TraceTurn.make(filtered,query:q,groupSteps:developer)
+  let rows=q.isEmpty ? filtered:Array(turns.flatMap{$0.groups}.flatMap{$0.entries}.reversed())
+  let item=focus.current(rows,preferRunning:false)
+  let summary=FlowSummary(records,progress:progress,showNotice:compact)
+  VStack(spacing:0){
+   ActivityOverview(inspect:{row in
+    reveal(row,asFailure:summary.ended && summary.failures.contains{$0.id==row.id})
+   },summary:summary,developer:$developer,pinned:focus.pinned)
+    .onChange(of:developer){_,_ in teamTurn=nil;disclosure=[:];reset+=1}
+   if compact,summary.ended,let index=summary.failures.firstIndex(where:{$0.id==focus.pinned}) {
+    HStack(spacing:10){
+     Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.red)
+     Text(tr("失败记录","Failure")+"  "+String(summary.failed-index)+" / "+String(summary.failed)).monospacedDigit()
+     Spacer()
+     Button{if index+1<summary.failed {reveal(summary.failures[index+1],asFailure:true)}}label:{
+      Image(systemName:"chevron.up").frame(width:24,height:20)
+     }.disabled(index+1>=summary.failed).help(tr("上一条失败记录","Previous failure")).accessibilityIdentifier("perch.failure.previous")
+     Button{if index>0 {reveal(summary.failures[index-1],asFailure:true)}}label:{
+      Image(systemName:"chevron.down").frame(width:24,height:20)
+     }.disabled(index==0).help(tr("下一条失败记录","Next failure")).accessibilityIdentifier("perch.failure.next")
+    }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).padding(.vertical,4).background(Color.red.opacity(0.06))
+   }else if compact,let notice=summary.notice {
+    noticeButton(notice)
+   }else if compact,let watch=summary.watch,watch==quiet,let row=summary.current {
+    noticeButton(.init(row:row,title:tr("可见输出 5 分钟未变化","Visible output unchanged for 5 min"),informational:true))
+   }
+   HStack(spacing:9){
+    if !developer {
+     Button{searchOpen.toggle();if !searchOpen {q=""}}label:{Image(systemName:"magnifyingglass")}.help(tr("搜索活动","Search activities"))
+     Button{filtersOpen.toggle()}label:{Image(systemName:filtersOpen || kind != nil || risksOnly ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}.help(tr("筛选活动","Filter activities")).accessibilityIdentifier("perch.filters")
+     Spacer(minLength:0)
+    }
+    if developer {TextField(tr("搜索","Search"),text:$q).textFieldStyle(.roundedBorder).help(tr("搜索任务、工具、输入输出或 ID","Find task, tool, input, output or ID"))}
+    if developer || filtersOpen || risksOnly {Button{teamTurn=nil;risksOnly.toggle();focus.resume();disclosure=[:];reset+=1}label:{
+     Image(systemName:risksOnly ? "exclamationmark.triangle.fill":"exclamationmark.triangle")
+      .foregroundStyle(risksOnly ? Color.orange:Color.secondary)
+      .frame(width:22,height:22).contentShape(Rectangle())
+    }.buttonStyle(.plain).help(risksOnly ? tr("显示所有命令","Show all commands"):tr("只看风险活动","Show flagged activities only"))}
+    FollowLatest(active:focus.automatic && teamTurn==nil && q.isEmpty && !risksOnly && kind==nil,filtered:!q.isEmpty || risksOnly || kind != nil){
+     teamTurn=nil;searchOpen=false;filtersOpen=false;if !developer {workflow=false};focus.resume();disclosure=[:];q="";risksOnly=false;kind=nil;reset+=1
+    }
+    if local {Menu{
+     Button(tr("测试实时输出（4 秒）","Test live output (4s)")){focus.resume();q="";risksOnly=false;kind=nil;m.testStream()}.disabled(m.demoRunning || m.active==nil)
+     if m.demo != nil {Button(tr("清除测试记录","Clear test history")){m.demo=nil}}
+     Button(tr("启用项目实时追踪…","Enable live tracking…")){m.setup(true)}
+     Button(tr("移除项目实时追踪…","Remove live tracking…")){m.setup(false)}
+     Divider()
+     Button(tr("跟随最近会话","Follow recent session")){m.setAutomatic(false);m.session=nil;focus.resume()}
+     ForEach(m.feeds,id:\.url){f in Button(String(f.task.prefix(22))+" · "+f.url.lastPathComponent.suffix(10)){m.setAutomatic(false);m.session=f.url;focus.resume()}}
+    }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()}
+   }.padding(.horizontal,8).padding(.vertical,6)
+   if !developer && searchOpen {TextField(tr("搜索活动","Search activities"),text:$q).textFieldStyle(.roundedBorder).padding(.horizontal,8)}
+   if developer || filtersOpen || kind != nil {ActivityFilter(kind:$kind,rows:records)}
+   Divider().onChange(of:kind){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
+   if !developer && kind == .agent && q.isEmpty && !risksOnly {
+    ScrollView{AgentBranch(branches:[],dev:m.dev).padding(6)}
+   }else if let e=item {
+    if !developer {tree(turns,teamTurn==nil ? e.id:nil,earlier:records.count-window.count).id(kind).font(.system(size:12))} else {
+    GeometryReader{g in
+     VStack(spacing:0){
+      tree(turns,e.id).id(kind).font(.system(size:12)).frame(height:g.size.height*((workflow || e.skill != nil) ? 0.23:0.58))
+      Divider()
+      inspect(e)
      }.font(.system(size:11,design:.monospaced))
     }
-   }else {Spacer();Text(risksOnly ? tr("没有匹配的风险命令","No matching flagged commands") : q.isEmpty ? empty:tr("没有匹配的命令","No matching commands")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding();Spacer()}
-  }.onChange(of:q){_,_ in focus.resume();disclosure=[:];reset+=1}
+    }
+   }else {Spacer();Text(risksOnly ? tr("没有匹配的风险活动","No matching flagged activities") : q.isEmpty && kind==nil ? empty:tr("没有匹配的活动","No matching activities")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding();Spacer()}
+  }.task(id:summary.watch){
+    quiet=nil
+    guard let watch=summary.watch else{return}
+    do {try await Task.sleep(for:quietDelay)} catch {return}
+    if !Task.isCancelled {quiet=watch}
+   }
+   .onChange(of:q){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
    .onChange(of:records.map(\.id)){_,_ in focus.reconcile(records)}
+   .onChange(of:focus.automatic ? nil:item?.output){_,_ in
+    if let item,item.running,item.id==focus.pinned {focus.pin(item)}
+   }
    .onChange(of:item?.id){_,_ in
-    if focus.automatic && q.isEmpty && !risksOnly,let item {
+    if focus.automatic,teamTurn==nil,let item {
      let turn=item.trace.turn.isEmpty ? "unknown":item.trace.turn
      disclosure[turn]=true;disclosure[turn+"/"+item.trace.step]=true;reset+=1
     }

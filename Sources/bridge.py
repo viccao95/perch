@@ -192,7 +192,7 @@ def context_at(session,start):
                 event=record['payload']
                 turn=event.get('turn_id')
                 if not turn:continue
-                if event.get('type') in ('task_complete','turn_aborted'):return {}
+                if event.get('type') in ('task_complete','turn_aborted','turn_failed'):return {}
                 if event.get('type')=='task_started':return dict(turn=turn)
                 item=event.get('item') or event
                 if item.get('type') in ('UserMessage','user_message'):return dict(turn=turn)
@@ -203,7 +203,163 @@ def context_at(session,start):
     except (OSError,RuntimeError,ValueError,sqlite3.Error,TypeError):pass
     return {}
 
-def watch(session):
+def skill_payload(p):
+    # Forward only the selected identifiers, catalog names or a bounded instruction block.
+    if p.get("type")=="function_call_output" and p.get("name")=="send_message_to_thread":
+        text=p.get("output")
+        if not isinstance(text,str) or not text.startswith("<codex_delegation>"):return
+        message=text.partition("<input>")[2].rpartition("</input>")[0]
+        message=message.strip()
+        if message.startswith("\x60") or re.match(r"^(?:echo|printf|export|env|cat|sh|bash|zsh|cd)\s",message):return
+        # Preserve gaps between tokens without forwarding private prose.
+        cue=re.match(r"(?i)^(?:(?:请)?(?:使用|用|调用)|(?:please\s+)?use)\s+",message)
+        last=cue.end() if cue else 0
+        parts=[]
+        for match in re.finditer(r"(?:^|[\s(\[，。])\$([a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)?)(?![A-Za-z0-9_:/.-])",message):
+            if len(match[1])>80:continue
+            if message[last:match.start(1)-1].strip():parts.append("…")
+            parts.append("$"+match[1])
+            last=match.end()
+            if len(parts)>=20:break
+        if parts:
+            requested=" ".join(parts)
+            return dict(type=p["type"],name=p["name"],output="<codex_delegation><input>"+requested+"</input></codex_delegation>")
+    if p.get("type")!="message" or p.get("role") not in ("developer","user"):return
+    parts=[]
+    for part in p.get("content") or []:
+        if not isinstance(part,dict) or part.get("type")!="input_text":continue
+        text=part.get("text")
+        if not isinstance(text,str):continue
+        if p["role"]=="developer" and text.startswith("<skills_instructions>"):
+            names=re.findall(r"(?m)^- ([a-zA-Z0-9_.:-]{1,80}): \(file: .*SKILL\.md",text)
+            clean="<skills_instructions>\n"+("### Available skills\n" if "### Available skills" in text else "")
+            clean+="\n".join("- "+n+": (file: SKILL.md)" for n in names[:300])
+        elif p["role"]=="user" and text.startswith("<skill>"):
+            match=re.fullmatch(r"<skill>\s*<name>([\w.:-]{1,80})</name>\s*<path>([^<>\n]{1,512}/SKILL\.md)</path>\s*(.*?)\s*</skill>\s*",text,re.S)
+            if not match:continue
+            name,path,body=match.groups()
+            clean=f"<skill><name>{name}</name><path>{path}</path>{body[:16000]}</skill>"
+        else:continue
+        parts.append(dict(type="input_text",text=clean))
+    if parts:return dict(type="message",role=p["role"],content=parts)
+
+def public_activity(record):
+    """Only forward public timeline items. Do not ship raw responses or image data."""
+    if not isinstance(record,dict):return
+    if record.get("type")=="response_item":
+        p=record.get("payload")
+        if not isinstance(p,dict):return
+        skill=skill_payload(p)
+        if skill:return dict(type="perch_skill",timestamp=record.get("timestamp",""),payload=skill)
+        if not isinstance(p.get("call_id"),str):return
+        kind=p.get("type")
+        if kind=="custom_tool_call" and p.get("name")=="exec":fields=("name","input")
+        elif kind=="function_call" and p.get("name") in ("wait","request_user_input_async","spawn_agent","followup_task","send_message","wait_agent","list_agents","interrupt_agent"):fields=("name","arguments")
+        elif kind in ("custom_tool_call_output","function_call_output"):fields=("output",)
+        else:return
+        data=dict(type=kind,call_id=p["call_id"])
+        for key in fields:
+            v=p.get(key)
+            if isinstance(v,list):
+                texts=[i["text"] for i in v if isinstance(i,dict) and isinstance(i.get("text"),str) and not i["text"].startswith("data:")]
+                data["omitted_parts"]=len(v)-len(texts)
+                v="\n".join(texts)
+            if isinstance(v,str) and not v.startswith("data:"):
+                if len(v)>16000:data["shortened"]=True
+                data[key]=v[:16000]
+        return dict(type="response_item",timestamp=record.get("timestamp",""),payload=data)
+    if record.get("type")!="event_msg":return
+    p=record.get("payload")
+    if not isinstance(p,dict) or p.get("type") not in ("item_completed","task_started","task_complete","turn_aborted","turn_failed"):return
+    event={k:p[k] for k in ("type","turn_id","started_at_ms","completed_at_ms") if k in p}
+    if p["type"]=="item_completed":
+        i=p.get("item")
+        if not isinstance(i,dict):return
+        kind=i.get("type")
+        fields={
+            "CommandExecution":("command","exit_code","aggregated_output","cwd","stdout"),
+            "McpToolCall":("server","tool","arguments","result","error"),
+            "SubAgentActivity":("kind","agent_thread_id","agent_path","model"),
+            "FileChange":("changes","stdout","stderr"),
+            "ImageView":("path",),
+            "Extension":("kind","query","action","results","revisedPrompt","revised_prompt","failure")
+        }
+        if kind in ("UserMessage","AgentMessage"):
+            if kind=="AgentMessage" and i.get("phase")!="commentary":return
+            texts=[x["text"] for x in i.get("content",[]) if isinstance(x,dict) and isinstance(x.get("text"),str)]
+            if not texts:return
+            item=dict(type=kind,id=i.get("id"),phase=i.get("phase"),message=texts[-1].split("# My request:")[-1][:300])
+        elif kind in fields:
+            if kind=="Extension" and i.get("kind") not in ("web.search","image_gen.generation"):return
+            item={k:i[k] for k in ("type","id","duration","status")+fields[kind] if k in i}
+            if kind=="CommandExecution":
+                for key in ("stdout","aggregated_output"):
+                    if isinstance(item.get(key),str):item[key]=item[key][-64000:]
+        else:return
+        event["item"]=item
+    return dict(type="event_msg",timestamp=record.get("timestamp",""),payload=event)
+
+class ActivityTail:
+    def __init__(self,session):
+        self.session=session
+        self.pos=None
+        self.identity=None
+        self.calls=set()
+        self.skip=False
+
+    def poll(self):
+        home=HOME/'.codex'
+        with sqlite3.connect((home/'state_5.sqlite').as_uri()+'?mode=ro',uri=True,timeout=.1) as db:
+            row=db.execute("SELECT rollout_path,cwd FROM threads WHERE id=? AND archived=0",(self.session,)).fetchone()
+        if not row or not Path(row[1]).resolve().is_relative_to(ROOT):return
+        path=Path(row[0]).resolve(strict=True)
+        if path.suffix!='.jsonl' or not path.is_relative_to((home/'sessions').resolve(strict=True)):return
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+            st=os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid():return
+            identity=(st.st_dev,st.st_ino)
+            if self.identity!=identity or self.pos is None or self.pos>st.st_size:
+                self.calls.clear()
+                self.identity=identity
+                self.pos=max(0,st.st_size-4*1024*1024)
+                self.skip=self.pos>0
+            f.seek(self.pos)
+            start=self.pos
+            batch=bytearray()
+            while f.tell()-start<4*1024*1024 and len(batch)<256*1024:
+                raw=f.readline(1024*1024)
+                if not raw:break
+                if not raw.endswith(b'\n'):
+                    if len(raw)<1024*1024:break
+                    self.skip=True;self.pos=f.tell();continue
+                self.pos=f.tell()
+                if self.skip:self.skip=False;continue
+                if b'"event_msg"' not in raw and b'"response_item"' not in raw:continue
+                try:
+                    event=public_activity(json.loads(raw))
+                    if not event:continue
+                    if event["type"]=="response_item":
+                        payload=event["payload"]
+                        key=payload["call_id"]
+                        if payload["type"].endswith("_output"):
+                            if key not in self.calls:continue
+                            self.calls.remove(key)
+                        else:
+                            if len(self.calls)>=64:self.calls.clear()
+                            self.calls.add(key)
+                    encoded=json.dumps(event,ensure_ascii=False).encode()
+                    if len(encoded)>256*1024:
+                        i=event["payload"]["item"]
+                        meta={k:i[k] for k in ("type","id","server","tool","status","duration","kind") if k in i}
+                        if i["type"]=="CommandExecution":continue
+                        event["payload"]["item"]=dict(meta,omitted=True)
+                        encoded=json.dumps(event).encode()
+                    if len(encoded)<256*1024:batch.extend(encoded+b'\n')
+                except (ValueError,TypeError,KeyError,RecursionError):continue
+            if batch:return base64.b64encode(batch).decode('ascii')
+
+
+def watch(session,history=False):
     private()
     dest=SOCK/(sid(session)+'.fifo')
     if not any(r['id']==session for r in dbrows()):raise ValueError(('Session outside current workspace' if _en else '会话不在当前工作区'))
@@ -219,7 +375,8 @@ def watch(session):
     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     active={}
     emit(ready=True)
-    last=0;beat=time.monotonic()
+    tail=ActivityTail(session) if history else None
+    last=0;beat=time.monotonic();read_at=0
     try:
         for data in packets(fd):
             if data is not None:
@@ -241,6 +398,12 @@ def watch(session):
                         a['dirty']=False
                     if 'exit' in a:del active[k]
                 last=now
+            if tail and now-read_at>.8:
+                read_at=now
+                try:
+                    activity=tail.poll()
+                    if activity:emit(activity=activity)
+                except (OSError,RuntimeError,ValueError,sqlite3.Error,TypeError):pass
             if now-beat>2:emit(heartbeat=True);beat=now
     finally:
         dest.unlink(missing_ok=True);os.close(fd)
@@ -298,7 +461,7 @@ def main():
             try:session=sid(os.environ.get('CODEX_THREAD_ID',''))
             except ValueError:pass
         sys.exit(relay(session,sys.argv[3]))
-    elif op=='watch':watch(sid(sys.argv[2]))
+    elif op=='watch':watch(sid(sys.argv[2]),sys.argv[3:]==['activity'])
     elif op=='index':emit(rows=dbrows())
     elif op=='files':emit(**files(json.load(sys.stdin)))
 

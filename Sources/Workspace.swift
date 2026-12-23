@@ -5,6 +5,10 @@ import SwiftUI
 struct Workspace: Codable, Equatable {
  let host: String
  let root: String
+ // Shared transport policy. Callers retain their own PTY and timeout choices.
+ static let sshOptions = ["BatchMode=yes","StrictHostKeyChecking=yes","UpdateHostKeys=no",
+                          "ForwardAgent=no","ForwardX11=no","ClearAllForwardings=yes","ControlPath=none"]
+  .flatMap{["-o",$0]}
  static let key = "perch.workspace.v1"
  static func valid(_ host:String, _ path:String, known:[String]) -> Workspace? {
   let root = path.hasSuffix("/") ? String(path.dropLast()) : path

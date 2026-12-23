@@ -11,12 +11,13 @@ def stamp(value):
     except (ValueError,TypeError,AttributeError): return 0
 
 def summary(row,home):
+    reply=""
     status="unknown"
     events=[]
     updated=row["updated_at"] or 0
     path=Path(row["rollout_path"] or "").resolve()
     if not any(within(path,home/k) for k in ("sessions","archived_sessions")) or path.suffix!=".jsonl":
-        return status,updated,events
+        return status,updated,events,reply
     try:
         with path.open("rb") as f:
             size=f.seek(0,2)
@@ -31,7 +32,7 @@ def summary(row,home):
                 # Only parse earlier lifecycle events. Never display historic tool payloads.
                 earlier=data[:data.find(b"\n",max(0,len(data)-384*1024))+1]
                 lines=[line for line in earlier.splitlines() if b'"event_msg"' in line and len(line)<131072]+lines
-    except OSError: return status,updated,events
+    except OSError: return status,updated,events,reply
     started=0
     for line in lines:
         try: entry=json.loads(line)
@@ -45,7 +46,7 @@ def summary(row,home):
         label=""
         if kind=="event_msg":
             if typ=="task_started":
-                status="active";label=('Task started' if _en else "开始任务");started=at
+                reply="";events=[];status="active";label=('Task started' if _en else "开始任务");started=at
             elif typ=="task_complete":
                 status="done";label=('Task complete' if _en else "任务完成")
             elif typ=="turn_aborted":
@@ -55,7 +56,7 @@ def summary(row,home):
         elif kind=="response_item":
             if typ=="message" and p.get("role")=="assistant" and p.get("phase") in ("commentary","final_answer"):
                 label=" ".join(str(c.get("text","")) for c in (p.get("content") or []) if isinstance(c,dict) and c.get("type")=="output_text")
-                if p.get("phase")=="final_answer":status="done"
+                if p.get("phase")=="final_answer":status="done";reply=label[:8000];label=""
             elif typ in ("function_call","custom_tool_call"):
                 label=('Calling · ' if _en else "调用工具 · ")+str(p.get("name") or ('Tool' if _en else "工具"))[:80]
             elif typ in ("function_call_output","custom_tool_call_output"):
@@ -64,7 +65,7 @@ def summary(row,home):
             updated=at or updated
             events.append(dict(at=at,text=" ".join(label.split())[:360]))
     if status=="active" and time.time()-(updated or started)>180:status="quiet"
-    return status,updated,events[-8:][::-1]
+    return status,updated,events[-8:][::-1],reply
 
 import re,ast
 
@@ -144,7 +145,7 @@ def shell_history(row,home):
         except (ValueError,KeyError,TypeError,AttributeError,RecursionError):continue
     return list(calls.values())[-8:][::-1]
 
-def scan(home,root,remote,selected=()):
+def scan(home,root,remote,selected=(),branches=()):
     root=str(uuid.UUID(root))
     home=home.resolve()
     db=home/"state_5.sqlite"
@@ -159,22 +160,24 @@ def scan(home,root,remote,selected=()):
         result=[];seen={root};limited=False
         def descend(pid,depth):
             nonlocal limited
+            ids=tuple(branches[:64]) if depth==1 else ()
+            restrict=" and t.id in ("+",".join("?" for _ in ids)+")" if ids else ""
             children=c.execute("""select t.id,t.cwd,t.agent_nickname,t.agent_role,t.agent_path,t.model,t.updated_at,t.archived,
                 t.rollout_path,substr(coalesce(nullif(t.name,''),t.title,''),1,160) as task,e.status as edge
                 from thread_spawn_edges e join threads t on t.id=e.child_thread_id
-                where e.parent_thread_id=? order by t.created_at desc,t.id limit 65""",(pid,)).fetchall()
+                where e.parent_thread_id=?"""+restrict+" order by t.created_at desc,t.id limit 65",(pid,*ids)).fetchall()
             for r in children:
                 if r["id"] in seen or not allowed(r):continue
                 if len(result)>=64 or depth>12:limited=True;break
                 seen.add(r["id"])
-                state,updated,events=summary(r,home)
+                state,updated,events,reply=summary(r,home)
                 if state not in ("done","failed","stopped") and (r["archived"] or r["edge"]=="closed"):state="closed"
                 result.append(dict(id=r["id"],parent=pid,depth=depth,name=r["agent_nickname"] or r["agent_path"] or r["id"][-8:],
-                     role=r["agent_role"] or "",model=r["model"] or "",task=r["task"],state=state,updated=updated,events=events,commands=shell_history(r,home) if r["id"] in selected else []))
+                     role=r["agent_role"] or "",model=r["model"] or "",task=r["task"],state=state,updated=updated,events=events,reply=reply if r["id"] in selected else "",commands=shell_history(r,home) if r["id"] in selected else []))
                 descend(r["id"],depth+1)
         descend(root,1)
         return dict(agents=result,truncated=limited)
 
 if "request" in globals():
-    try: print(json.dumps(scan(Path.home()/".codex",request["thread"],remoteMode,request.get("selected","").split(",")[:64])))
+    try: print(json.dumps(scan(Path.home()/".codex",request["thread"],remoteMode,request.get("selected","").split(",")[:64],list(filter(None,request.get("branches","").split(","))))))
     except (ValueError,sqlite3.Error,OSError) as e: print(json.dumps(dict(error=('Could not read subagents · ' if _en else "读取子会话失败 · ")+str(e)[:140])))

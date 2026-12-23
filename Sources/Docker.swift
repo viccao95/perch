@@ -33,7 +33,7 @@ final class ContainerLogs:ObservableObject {
   do {
    if remote && Workspace.current==nil {throw Problem(tr("请先配置开发机","Configure a remote host first"))}
    let args=try target.command(remote,["logs","--tail","150","--follow",target.id])
-   if remote {p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh");p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ControlPath=none","-o","ConnectTimeout=7","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=2",Workspace.hostName,args.joined(separator:" ")]}
+   if remote {p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh");p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=2",Workspace.hostName,args.joined(separator:" ")]}
    else {p.executableURL=URL(fileURLWithPath:args[0]);p.arguments=Array(args.dropFirst())}
    p.standardOutput=pipe;p.standardError=pipe;p.standardInput=FileHandle.nullDevice
    try p.run();process=p;status=tr("跟随中","Following")

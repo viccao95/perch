@@ -10,11 +10,12 @@ struct RemoteNode:Codable,Identifiable {
  var id:String {name}
 }
 struct Packet:Decodable {
+ var activity:Data?
  var turn:String?,step:String?,label:String?,start:Double?
  var entry:Entry? {
   guard let id,let cmd else{return nil}
   let t=start.map{Date(timeIntervalSince1970:$0).formatted(date:.omitted,time:.standard)} ?? ""
-  return Entry(id:id,time:t,cmd:cmd,output:output ?? "",cwd:cwd ?? "",status:code.map(String.init) ?? "LIVE",elapsed:String(format:"%.1fs",elapsed ?? 0),trace:Trace(turn:turn ?? "",title:turn.map{tr("对话轮次 · ","Turn · ")+String($0.suffix(6))} ?? "",step:step ?? "",label:label ?? ""))
+  return Entry(id:id,time:t,cmd:cmd,output:output ?? "",cwd:cwd ?? "",status:code.map(String.init) ?? "LIVE",elapsed:String(format:"%.1fs",elapsed ?? 0),trace:Trace(turn:turn ?? "",title:turn.map{tr("对话轮次 · ","Turn · ")+String($0.suffix(6))} ?? "",step:step ?? "",label:ActivityMask.text(label ?? "")),started:start)
  }
  var rows:[ThreadInfo]?,items:[RemoteNode]?,rev:String?,text:String?,error:String?
  var ready:Bool?,id:String?,cmd:String?,output:String?,elapsed:Double?,code:Int?,cwd:String?
@@ -30,7 +31,7 @@ enum SSH32 {
         let script=try? Data(contentsOf:url) else{p.executableURL=URL(fileURLWithPath:"/usr/bin/false");return p}
   let runner="/usr/bin/python3 -I -B -c 'import base64;perchEnglish="+InterfaceLanguage.python+";exec(base64.b64decode(\""+script.base64EncodedString()+"\"))' "+Workspace.token+" "
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
-  p.arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ControlPath=none","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,runner+op]
+  p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=6","-o","ControlMaster=no","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,runner+op]
   p.standardError=FileHandle.nullDevice
   return p
  }
@@ -99,6 +100,11 @@ final class Developer:ObservableObject {
  @Published var sessions=[ThreadInfo]()
  @Published var chosen:ThreadInfo?
  @Published var rows=[Packet]()
+ @Published var history=[Entry]()
+ @Published var progress=TurnProgress()
+ var timeline:[Entry] {
+  Entry.mergeRelay(rows.compactMap{$0.entry},history:history)
+ }
  @Published var stream=tr("未监听","Not listening")
  @Published var nodes=[RemoteNode]()
  @Published var dir=""
@@ -134,17 +140,18 @@ final class Developer:ObservableObject {
   if let p=watch,p.isRunning {p.terminate()}
   watch=nil;stream=tr("监听已停止","Stopped listening")
  }
- func disconnect(){stop();chosen=nil;rows=[]}
+ func disconnect(){stop();chosen=nil;rows=[];history=[];progress=TurnProgress()}
  func listen(_ info:ThreadInfo){
   guard UUID(uuidString:info.id) != nil else{return}
   if chosen?.id==info.id && watch?.isRunning==true {return}
   stop()
-  if chosen?.id != info.id {rows=[]}
+  if chosen?.id != info.id {rows=[];history=[];progress=TurnProgress()}
   chosen=info;stream=tr("正在连接…","Connecting…")
-  let ticket=epoch,p=SSH32.process("watch "+info.id),out=Pipe()
+  let ticket=epoch,p=SSH32.process("watch "+info.id+(info.cwd.isEmpty ? "":" activity")),out=Pipe()
   p.standardInput=FileHandle.nullDevice;p.standardOutput=out;watch=p
   do{try p.run()}catch{stream=tr("SSH 启动失败","Could not start SSH");return}
   DispatchQueue.global(qos:.userInitiated).async {
+   let log=Log()
    var data=Data()
    while true {
     let chunk=out.fileHandleForReading.availableData
@@ -153,8 +160,11 @@ final class Developer:ObservableObject {
     while let i=data.firstIndex(of:10){
      let line=data[..<i]
      if let msg=try? JSONDecoder().decode(Packet.self,from:line){
+      if let data=msg.activity {log.ingest(data)}
+      let snapshot=msg.activity == nil ? nil:(log.entries,log.progress)
       DispatchQueue.main.async {
        guard self.epoch==ticket else{return}
+       if let snapshot {self.progress=snapshot.1;self.history=snapshot.0;return}
        if msg.ready==true {self.stream=tr("已监听 · 等待命令","Listening · Waiting for commands")}
        if let error=msg.error {self.stream=error}
        if let id=msg.id {
@@ -305,9 +315,9 @@ extension Model {
    DispatchQueue.main.async {
     self.checkingRoute=false
     guard self.autoProject && self.routeEpoch==generation && !self.dev.saving else{return}
-    if self.diagnostic && self.probes<450 {
+    if self.diagnostic && self.probes<1200 {
      self.probes+=1
-     let state="mode=\(self.status) page=\(self.page) match=\(self.dev.match) remote=\(self.dev.chosen?.id.suffix(6) ?? "-") local=\(self.session?.deletingPathExtension().lastPathComponent.suffix(6) ?? "-") ssh=\(self.dev.stream) visible=\(self.panel.isVisible) section=\(self.dev.section) dir=\(self.dev.dir) files=\(self.dev.nodes.count) git=\(self.remote.repos.map{$0.name}.joined(separator:",")) localRoots=\(self.repos.count)"
+     let state="mode=\(self.status) page=\(self.page) match=\(self.dev.match) remote=\(self.dev.chosen?.id.suffix(6) ?? "-") local=\(self.session?.deletingPathExtension().lastPathComponent.suffix(6) ?? "-") ssh=\(self.dev.stream) visible=\(self.panel.isVisible) section=\(self.dev.section) files=\(self.dev.nodes.count) gitCount=\(self.remote.repos.count) localRoots=\(self.repos.count)"
      if state != self.lastProbe {
       self.lastProbe=state
       try? Data(state.utf8).write(to:streamDir.appendingPathComponent("route-check.txt"),options:.atomic)
@@ -340,7 +350,7 @@ extension Model {
   let section=page==4 ? dev.section : (page==1 ? 2 : page==3 ? 0:1)
   switch r {case .remote:break;default:remote.reset()}
   dev.fileTicket+=1;dev.busy=false
-  if r != currentRoute {retries=0;if extra != 7 && extra != 8 {extra=0}}
+  if r != currentRoute {retries=0;if extra != 7 {extra=0}}
   currentRoute=r;routeEpoch+=1;let ticket=routeEpoch
   nextRetry=nil
   dev.disconnect()
@@ -409,7 +419,7 @@ struct DevPane:View {
     else if let s=d.chosen {Button(tr("重连","Reconnect")){d.listen(s)}}
    }
    Divider()
-   CommandTimeline(records:d.rows.compactMap{$0.entry},local:false,empty:tr("选择开发机对话。信任远程 Hook 后，这里会显示连接后执行的命令。","Select a remote chat. Once you trust the remote hook, commands started after connecting appear here."))
+   CommandTimeline(records:d.timeline,local:false,empty:tr("选择开发机对话查看活动。实时终端需信任远程 Hook。","Select a remote chat to view activity. Live terminal output requires a trusted hook."),progress:d.progress)
     .id(d.chosen?.id ?? "")
   }
  }

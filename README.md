@@ -1,42 +1,53 @@
 <p align="center"><img src="Assets/Perch.png" width="96" alt="Perch origami bird"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>See what each Codex agent is running, right beside your conversation.</strong></p>
+<p align="center"><strong>See what Codex is doing, which tools it used, and when to step in.</strong></p>
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases">Download for Mac</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/releases/tag/v1.0.0-rc.1">Get the source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
 </p>
 
-Perch is a native macOS sidebar for Codex. Switch from a local bug fix to a conversation on your SSH development host and the file tree, Git changes, and agent activity follow the selected project.
+Perch is a native macOS sidebar that follows your Codex conversation across local and SSH projects. Flow puts shell commands, skills, MCP calls and subtasks on one timeline. Inspect files and Git changes in place, or open any step to compare its input, output and recorded return to the model.
 
-**Preview 0.4.3** · Apple Silicon · macOS 14+ · English and Simplified Chinese · [MIT](LICENSE)
+**1.0.0-rc.1 · Source preview** · Apple Silicon · macOS 14+ · English and Simplified Chinese · [MIT](LICENSE)
 
-## Watch a command from start to finish
+## The last command passed. What happened earlier?
 
-Finch runs the search tests while Robin reviews the empty state. Watch results arrive, select an earlier force push to see why it was flagged, then click **Follow latest** to return to the running tests.
+In the simulated Orbit project, a successful command follows a failed file read. Flow keeps that failure in view. In a second example, Codex edits the login code after 12 tests pass. Flow flags the untested edit and keeps the earlier results available.
 
-<p align="center"><img src="Assets/en/demo.gif" width="360" alt="Orbit demo showing live test output, a pinned force push and a return to the latest results"></p>
+<p align="center"><img src="Assets/en/demo.gif" width="680" alt="Orbit grouped reads, failure alert, edit history and passing retest"></p>
 
-**New in 0.4.3** · Find nested repositories in a workspace and open GitHub pull requests or Actions from the Git panel. [See the changes since 0.2.1](CHANGELOG.md).
+- **What is running?** Files, Git and Flow follow your local or SSH conversation. Expand grouped activity to see each call.
+- **Which tools did it use?** Inspect skills, MCP calls and subtasks. Compare the model request, execution steps and recorded return.
+- **Should I step in?** Jump to failures, investigate repeated queries or check a quiet command. Pin a step and use **Follow latest** to catch up.
 
-- **Follow the active conversation.** Perch matches the selected Codex thread to its workspace. Turn off automatic following to inspect a different project manually.
-- **Watch each child agent separately.** Expand an agent to inspect its task, status, commands, and output. With a trusted relay, eligible commands stream stdout and stderr before they finish.
-- **Review and edit in place.** Search across files, open syntax-highlighted tabs, compare Git changes, and edit local or remote files. Perch checks for conflicting changes before saving remote edits.
-- **Investigate a failure.** Open an interactive terminal in the project, inspect Docker containers, or follow service logs while the conversation stays visible.
-- **Keep the sidebar close.** Dock it on either side of Codex, match the system appearance, or hide it with **⌥⌘B**. The menu bar bird brings it back.
+[Release notes](CHANGELOG.md) · All demos use simulated data.
 
-| Workspace and live terminal | Subagent activity |
-| :---: | :---: |
-| <img src="Assets/en/files.png" width="310" alt="Orbit file tree and a running test"> | <img src="Assets/en/agents.png" width="310" alt="Finch streaming test results while Robin has completed a review"> |
-| **Pinned command and risk details** | **Following the latest result** |
-| <img src="Assets/en/risk.png" width="310" alt="A successful force push with a warning about rewriting remote history"> | <img src="Assets/en/timeline.png" width="310" alt="Four tests pass in the grouped command log"> |
+## Install the release candidate
 
-All images use simulated data rendered with Perch’s sidebar components.
+This is a source-only preview without a notarized installer. Use an Apple Silicon Mac with macOS 14 or later, Xcode Command Line Tools and `/usr/bin/python3`. If the tools are missing, run `xcode-select --install` and wait for installation to finish. Save drafts and quit any existing Perch instance first.
 
-## Get started
+```sh
+git clone --depth 1 --branch v1.0.0-rc.1 https://github.com/viccao95/perch.git perch-rc1
+cd perch-rc1
+bash build.sh
+open build/Perch.app
+```
 
-1. Download the arm64 DMG and matching checksum from [Releases](https://github.com/viccao95/perch/releases). For version 0.4.3, run `shasum -a 256 -c Perch-0.4.3-arm64.dmg.sha256` in the download directory.
-2. Open the verified image and drag Perch into Applications. Preview builds are ad hoc signed and lack Apple notarization. If macOS blocks the app, follow the source build instructions below.
-3. Launch Perch and look for the bird in the menu bar. For precise window tracking, choose **Settings → Improve window tracking** and grant Perch access in **System Settings → Privacy & Security → Accessibility**. A rebuild may require renewed permission.
-4. Open a trusted test project in Codex. Check the project name before editing. Select the people icon to inspect child agents. The default view uses recorded events, which can arrive late or be incomplete. Perch depends on internal Codex session formats that may change.
+Alternatively, extract the [source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.0.0-rc.1.zip) and run the last two commands in the extracted folder. The app displays the base version `1.0.0`. Keep the app at a consistent path. The default ad hoc signature may require renewed permission after rebuilding.
+
+1. Look for the bird in the menu bar.
+2. Open a Codex chat or choose a local folder. Click the menu bar bird → **Setup & Updates** to reopen the guide. Upgrades keep configured profiles.
+3. Switch to Codex and open Flow to see the most recent turn.
+4. For precise tracking, click **Open settings**, enable Perch under **Privacy & Security → Accessibility**, then return to the guide to check access. You can skip this and select projects manually. SSH and live forwarding are optional. Verify the project path before editing.
+
+<p align="center"><img src="Assets/en/setup.png" width="500" alt="First launch guide and optional permissions"></p>
+
+## Updates and recovery
+
+The stable channel skips release candidates. Install the final 1.0.0 manually when available. Perch checks GitHub for a public stable release daily by default. The request excludes chats, files and SSH settings. Turn off daily checks or click **Check now** at any time. If offline or rate limited, retry later or visit Releases.
+
+Confirm before downloading. Perch verifies the version, SHA-256 digest, bundle ID and signing certificate. Save drafts and finish terminal jobs first. If verification fails or the signer differs, only the release page is offered. Public ad hoc builds require manual updates. For locally signed builds, keep the same certificate and path to preserve Accessibility access.
+
+An in-app upgrade keeps `Previous.app` in a hidden `.Perch-backup-…` folder beside the app. To revert, quit Perch, move the new app aside and restore the backup as `Perch.app` at the original path.
 
 ## GitHub and GitLab
 
@@ -44,9 +55,21 @@ Open Git to see repositories in the current workspace, including repositories up
 
 Perch reads the Git origin locally or over SSH. GitHub links open the repository, pull requests, Actions, issues and current branch. GitLab links open the corresponding merge requests and pipelines. Links open in your browser. Fetch, pull and push use the Git credentials of the machine hosting the checkout.
 
+## Inspect a conversation’s activity
+
+Local and SSH sessions open in Timeline. The header shows the current action and tool even while inspecting a pinned result. Click Timeline at the top right for Developer mode with call names, timestamps and IDs. Click Developer to return. Perch remembers the selection.
+
+Timeline folds returned exec wrappers linked to shell commands. Open Flow to inspect the request and return. Search and filters include the underlying records.
+
+Open **Flow** to see commands and tool calls grouped by turn and step. Expand a repeated call to inspect each request and result separately. Use **MCP** for connector calls, **Tools** for calls such as `exec` and `wait`, and **Skill** to inspect requests, injected instructions, file reads and returned headers per turn. Expand a skill to see masked text and later events. Catalog entries alone never count as use.
+
+Local and SSH timelines depend on the events Codex records. Tool results appear when logged and may be truncated. A skill file read does not establish that the skill completed. Perch masks common credentials, but review details before sharing them.
+
+Select an activity and open **Flow** to compare the outer model request, events observed while it was open, and the recorded text returned to the model. Expand an event to see its own output. Perch pairs requests and returns by call ID. Timing alone cannot prove that one call caused another. Missing history, omitted media and long results can limit what is shown. This view cannot confirm what the model used later.
+
 ## Follow command output
 
-Select a command to pin its output while newer commands arrive. Click **Follow latest** to clear search and risk filters, return to the latest running command and scroll to the end of its output. If nothing is running, Perch shows the most recent command. **Following** indicates automatic selection. The same control appears in subagent details. This setting is independent of chat tracking.
+Activity runs from oldest to newest. Select an entry to pin it. **Follow latest** clears search and filters and scrolls to the newest activity and its output. In Flow, read ① Model Request, ② Execution Steps and ③ Returned to Model in order. Following activity is independent of chat tracking.
 
 ## Review flagged commands
 
@@ -79,23 +102,12 @@ The number beside the bird shows the lowest remaining percentage across the usag
 3. Run the read-only connection test, save, and reopen Perch. The alias and path stay in local preferences. Clearing the binding takes effect on relaunch.
 4. Select the same alias in Codex. Perch sends its bundled Python helper over SSH for each request. The workspace limits remote file and Git operations. The interactive shell and Docker retain the SSH user's privileges. Docker features require a working Docker CLI.
 
-## Build from source
-
-Install Xcode Command Line Tools and check that `/usr/bin/python3` is available.
-
-```sh
-git clone https://github.com/viccao95/perch.git
-cd perch
-./build.sh
-open build/Perch.app
-```
-
-### Keep Accessibility access across local builds
+## Keep Accessibility access across local builds
 
 Use the same code-signing identity and bundle ID for every update. For local builds, save the 40-character SHA-1 certificate fingerprint of your code-signing identity in `~/Library/Application Support/Perch/signing-id` (one line). Keep the private key in Keychain. The fingerprint selects the certificate. It contains no private key. Alternatively, set `PERCH_SIGNING_ID` for each build. A configured identity that cannot sign stops the build.
 
 Switching from an ad hoc build can require one new approval. Without a configured identity, builds use ad hoc signing. Installing a GitHub build over a locally signed copy can require new approval. Only build trusted source with an identity you have granted Accessibility access to.
 
-Run `python3 -m unittest discover -s Tests -v` and `bash Tests/run-swift.sh` to test and `./package.sh` to create a DMG and checksum in `build/`. GitHub Actions builds pull requests and pushes to main. The first successful main build of a new version publishes a prerelease. Matching version tags can also publish. Manual runs only build artifacts.
+Run `python3 -m unittest discover -s Tests -v` and `bash Tests/run-swift.sh` to test and `./package.sh` to create a DMG and checksum in `build/`. GitHub Actions only builds test artifacts. Maintainers run `./package.sh --public` on a Mac with Developer ID and notarization credentials. Follow the [release checklist](docs/testing/release.md) before publishing.
 
 Perch is an independent project. See the [MIT license](LICENSE) and the bundled [xterm.js](Sources/Terminal/xterm-LICENSE) and [fit addon](Sources/Terminal/addon-fit-LICENSE) notices.
