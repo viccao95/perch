@@ -2,7 +2,9 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
-## 1.4.2 · Usage refresh recovery\n\n- Retry temporary failures after 10, 30 and 60 seconds. Automatic mode also refreshes when the Mac reconnects. The usage popover has a refresh button and keeps the last successful reading during outages.
+## 1.4.2 · Usage refresh recovery
+
+- Retry temporary failures after 10, 30 and 60 seconds. Automatic mode also refreshes when the Mac reconnects. The usage popover has a refresh button and keeps the last successful reading during outages.
 
 ## 1.4.1 · Optional network insights
 
