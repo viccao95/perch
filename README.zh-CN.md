@@ -1,27 +1,31 @@
-<p align="center"><img src="Assets/Perch.png" width="96" alt="Perch 折纸鸟"></p>
+<p align="center"><img src="Assets/Perch.png" width="80" alt="Perch"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>看懂 Codex 在做什么，知道何时需要介入。</strong></p>
-<p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a>
-</p>
+<p align="center"><strong>开发所需，就在 Codex 身旁。</strong></p>
+<p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a></p>
 
-**Perch 1.2.1** 是一款贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机或 SSH 对话，时间线、文件与 Git 变更会跟着切换。固定一条命令查看输出时，顶部仍会显示最新进度。
+**Perch 1.2.1** 把轻量 IDE、工作流监控和 Token 分析放进 Codex 旁的 macOS 原生侧栏。切换本机或 SSH 对话，项目也跟着切换。
 
 [下载源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-Apple 芯片 · macOS 14 及以上 · 需 Xcode 命令行工具。解压后先检查源码，再双击 **Install.command** 在本机构建。
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="880" alt="Orbit · 轻量 IDE / 工作流监控 / Token 分析"></p>
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="四条命令中有两条搜索未匹配。查看真正的失败、复测进度、工具调用和缓存偏差。"></p>
+*Orbit 模拟演示。界面与数据仅作示意。*
 
-*模拟演示 · Orbit 项目和所有数据均为虚构。*
+### 轻量 IDE · 顺手改一行配置
 
-## 这一轮进行得怎么样？
+用文件树和全文搜索找到配置，多标签对照编辑，再看 Git 差异。需要验证时，展开交互终端或查看 Docker 日志。
 
-- **四条命令都返回非零，为什么只有两条失败？** 演示中的 `grep` 和 `rg` 只是没有匹配。点击失败摘要，在无效正则和 `false` 之间切换。详情里仍能看到每条命令的原始退出码。
-- **失败修好了吗？** 同一条测试命令重跑时，点顶部提示回看上次失败。Swift 报告测试序号时显示进度。通过后又改了文件，侧栏会提示复测。
-- **Codex 用了什么？** 一行查看技能、MCP 调用和子任务数量。展开时间线，对照请求、终端输出和记录中回传给模型的内容。点「跟随最新」回到现场。
-- **改了哪些文件？** 点右上角四宫格展开文件、搜索、Git、Docker 和交互终端。点底栏分支直接检查变更，收起工具栏后留出更多阅读空间。
-- **用量为什么有差异？** 从底栏分别查看剩余额度和会话用量。点击缓存命中率差值，按对会话偏差的影响找到具体轮次，核对首个请求的间隔与估算依据。
+### 工作流监控 · 看清这次修复有没有生效
+
+沿着时间线展开技能、MCP 和子任务，查看工具输入和记录到的回传。固定一条输出时，顶部仍显示新进度。实时命令输出需另配转发脚本。
+
+### Token 分析 · 哪一轮用掉了这些 Token？
+
+从会话总量下钻到单轮，对照 Codex 记录和本地估算。按缓存偏差定位值得检查的轮次。估算只参考可见输入，不能用作账单。
+
+**让 Codex 工作，让你掌控全局。**
+
+Apple 芯片 · macOS 14+ · Xcode 命令行工具。检查源码后双击 **Install.command**。
 
 ## 首次安装
 

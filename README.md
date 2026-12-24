@@ -1,27 +1,31 @@
-<p align="center"><img src="Assets/Perch.png" width="96" alt="Perch origami bird"></p>
+<p align="center"><img src="Assets/Perch.png" width="80" alt="Perch"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>See what Codex is doing. Know when to step in.</strong></p>
-<p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a>
-</p>
+<p align="center"><strong>Everything you need, right beside Codex.</strong></p>
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a></p>
 
-**Perch 1.2.1** is a native macOS sidebar for Codex. Switch between local and SSH chats and your timeline, files and Git changes follow. Pin a command to inspect its output while the header keeps showing the latest activity.
+**Perch 1.2.1** brings a lightweight IDE, workflow monitoring and token analysis to a native macOS sidebar that follows your local and SSH chats.
 
 [Download source ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-Apple Silicon · macOS 14+ · Xcode Command Line Tools. Extract the ZIP, review the source and double-click **Install.command** to build locally.
+<p align="center"><img src="Assets/en/demo.gif" width="880" alt="Orbit · Lightweight IDE / Workflow / Tokens"></p>
 
-<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Flow separates two empty searches from two failures, tracks a retry and shows tool calls and cache estimates."></p>
+*Orbit demo with a simulated interface and fictional data.*
 
-*Simulated demo using a fictional Orbit project and sample data.*
+### Lightweight IDE · Tweak a setting in place
 
-## How is this turn going?
+Search the project, compare files in highlighted tabs and review the Git diff. Open a terminal or check Docker logs without leaving the sidebar.
 
-- **Four nonzero exits, but only two failures?** In the demo, `grep` and `rg` simply found no matches. Click the failure summary to move between the invalid pattern and `false`. Each command keeps its original exit code.
-- **Did the fix work?** During a retry, jump to the previous failure for the same test command. Follow progress when Swift reports a test index. If Codex edits a file after tests pass, Flow flags the need for a retest.
-- **What did Codex use?** Scan skills, MCP calls and subtasks in one row. Expand a step to compare the request, terminal output and recorded return to the model. Choose **Follow latest** to catch up.
-- **What changed?** Click the grid to reveal files, search, Git, Docker and the interactive terminal. Open changes directly from the branch in the footer. Hide the rail for more reading space.
-- **Why do the numbers differ?** Open quota or session tokens from the footer. Click the cache hit-rate gap to rank turns by their impact on the session estimate, then inspect the opening request interval and the reason for the estimate.
+### Workflow · Did the fix hold?
+
+Expand skills, MCP calls and subtasks to inspect inputs and recorded returns. Pin earlier output while the header tracks the latest retry. Live shell output requires the optional relay.
+
+### Tokens · Which turn used those tokens?
+
+Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing.
+
+**Let Codex work. Stay in control.**
+
+Apple Silicon · macOS 14+ · Xcode Command Line Tools. Review the source and double-click **Install.command**.
 
 ## First installation
 
