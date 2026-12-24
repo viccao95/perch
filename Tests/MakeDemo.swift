@@ -3,6 +3,7 @@ import AppKit
 import ImageIO
 
 let frames = [
+ ("search-results","Which ones failed?","Four commands returned nonzero codes. Two searches found nothing. Flow takes you straight to the invalid pattern and the failed command.","哪两条需要排查？","四条命令都返回了非零退出码。两条搜索只是没找到内容。点失败摘要，直接查看正则错误和另一条失败命令。"),
  ("fusion","Follow the retry","A test failed. Codex is trying again. See the current test number and open the earlier failure from Flow.","复测到哪一步了？","上次测试失败后，Codex 正在复测。顶部显示当前测试序号，点提示就能回看上次失败。"),
  ("tools-open","Tools on demand","Open the grid for files, Git, search, Docker and the terminal. Hide it to give the timeline more room.","工具随用随开","点开右上角的工具栏，查看文件、Git、搜索、Docker 和终端。收起后，把空间留给时间线。"),
  ("tokens","Trace the work","See the skill, seven GitHub calls and one subtask behind a passing test run. Open a group to inspect individual calls.","看懂执行过程","12 项测试已通过。沿时间线查看使用的技能、7 次 GitHub 调用和 1 个子任务，展开分组核对每次调用。"),
@@ -30,10 +31,10 @@ for lang in ["en","zh-Hans"] {
    (s as NSString).draw(with:NSRect(x:38,y:top-174,width:345,height:174),options:.usesLineFragmentOrigin,attributes:attrs)
   }
   NSImage(contentsOfFile:"Assets/Perch.png")!.draw(in:NSRect(x:32,y:455,width:72,height:72))
-  label("Perch   /   1.2.0",439,17,.semibold,accent)
+  label("Perch   /   1.2.1",439,17,.semibold,accent)
   label(zh ? f.3:f.1,371,32,.bold,ink)
   label(zh ? f.4:f.2,310,18,.regular,ink)
-  label((zh ? "模拟演示":"Simulated demo")+"     ·     0"+String(i+1)+" / 06",102,14,.medium,accent)
+  label((zh ? "模拟演示":"Simulated demo")+"     ·     0"+String(i+1)+" / 0"+String(frames.count),102,14,.medium,accent)
   for n in frames.indices {
    (n<=i ? accent:ink.withAlphaComponent(0.14)).setFill()
    NSBezierPath(roundedRect:NSRect(x:38+n*50,y:59,width:42,height:4),xRadius:2,yRadius:2).fill()
@@ -55,7 +56,7 @@ for lang in ["en","zh-Hans"] {
   panel.draw(in:rect,from:NSRect(x:0,y:panel.size.height-h,width:panel.size.width,height:h),operation:.sourceOver,fraction:1)
   image.unlockFocus()
   let frame=image.cgImage(forProposedRect:nil,context:nil,hints:nil)!
-  CGImageDestinationAddImage(dest,frame,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFDelayTime:4.5]] as CFDictionary)
+  CGImageDestinationAddImage(dest,frame,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFDelayTime:4.0]] as CFDictionary)
  }
  precondition(CGImageDestinationFinalize(dest))
  let result=CGImageSourceCreateWithURL(url as CFURL,nil)!

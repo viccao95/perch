@@ -1,29 +1,27 @@
 <p align="center"><img src="Assets/Perch.png" width="96" alt="Perch 折纸鸟"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>一眼看懂 Codex 在做什么、用了什么工具、何时需要你介入。</strong></p>
+<p align="center"><strong>看懂 Codex 在做什么，知道何时需要介入。</strong></p>
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">下载源码</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">构建状态</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a>
 </p>
 
-**Perch 1.2.1** 是贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机和 SSH 对话时，时间线、文件和 Git 变更跟着项目走。即使你正停在一条旧命令上，顶部仍会显示 Codex 当前的操作。
+**Perch 1.2.1** 是一款贴在 Codex 窗口旁的 macOS 原生侧栏。切换本机或 SSH 对话，时间线、文件与 Git 变更会跟着切换。固定一条命令查看输出时，顶部仍会显示最新进度。
 
-[下载 main 分支源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE)
+[下载源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Perch 模拟演示，查看复测进度、展开工具栏、追踪调用并定位缓存偏差"></p>
+Apple 芯片 · macOS 14 及以上 · 需 Xcode 命令行工具。解压后先检查源码，再双击 **Install.command** 在本机构建。
 
-演示中的 Orbit 项目、命令、测试结果和用量均为模拟数据。
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="四条命令中有两条搜索未匹配。查看真正的失败、复测进度、工具调用和缓存偏差。"></p>
+
+*模拟演示 · Orbit 项目和所有数据均为虚构。*
 
 ## 这一轮进行得怎么样？
 
-- **搜索没找到，还是命令出错了？** 当 `grep` 搜不到内容时，时间线用灰色放大镜标出「未匹配」，详情保留退出码 1。点击失败摘要会跳过这些搜索，直接定位到正则表达式错误等需要检查的步骤。
+- **四条命令都返回非零，为什么只有两条失败？** 演示中的 `grep` 和 `rg` 只是没有匹配。点击失败摘要，在无效正则和 `false` 之间切换。详情里仍能看到每条命令的原始退出码。
 - **失败修好了吗？** 同一条测试命令重跑时，点顶部提示回看上次失败。Swift 报告测试序号时显示进度。通过后又改了文件，侧栏会提示复测。
 - **Codex 用了什么？** 一行查看技能、MCP 调用和子任务数量。展开时间线，对照请求、终端输出和记录中回传给模型的内容。点「跟随最新」回到现场。
 - **改了哪些文件？** 点右上角四宫格展开文件、搜索、Git、Docker 和交互终端。点底栏分支直接检查变更，收起工具栏后留出更多阅读空间。
 - **用量为什么有差异？** 从底栏分别查看剩余额度和会话用量。点击缓存命中率差值，按对会话偏差的影响找到具体轮次，核对首个请求的间隔与估算依据。
-
-## 双击安装，原地升级
-
-解压源码并双击 **Install.command**。升级时从新版源码目录再次运行安装器。它会先构建并核对签名，再退出旧版、保留备份并重新启动。自定义安装路径请按下方说明指定原应用位置。
 
 ## 首次安装
 

@@ -1,29 +1,27 @@
 <p align="center"><img src="Assets/Perch.png" width="96" alt="Perch origami bird"></p>
 <h1 align="center">Perch</h1>
-<p align="center"><strong>See what Codex is doing, which tools it used, and when to step in.</strong></p>
+<p align="center"><strong>See what Codex is doing. Know when to step in.</strong></p>
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/viccao95/perch/archive/refs/heads/main.zip">Download source</a> · <a href="https://github.com/viccao95/perch/actions/workflows/macos.yml">Build status</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a>
 </p>
 
-**Perch 1.2.1** is a native macOS sidebar that follows Codex across local and SSH projects. Switch chats and the timeline, files and Git changes follow. Pin an earlier command to inspect its output while the header keeps showing what Codex is doing now.
+**Perch 1.2.1** is a native macOS sidebar for Codex. Switch between local and SSH chats and your timeline, files and Git changes follow. Pin a command to inspect its output while the header keeps showing the latest activity.
 
-[Download main as ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE)
+[Download source ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Perch follows a test retry, opens the tool rail, traces calls and ranks cache gaps"></p>
+Apple Silicon · macOS 14+ · Xcode Command Line Tools. Extract the ZIP, review the source and double-click **Install.command** to build locally.
 
-The Orbit project, commands, test results and usage figures in this demo are simulated.
+<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Flow separates two empty searches from two failures, tracks a retry and shows tool calls and cache estimates."></p>
+
+*Simulated demo using a fictional Orbit project and sample data.*
 
 ## How is this turn going?
 
-- **Did the search fail or find nothing?** When `grep` finds nothing, Flow shows a gray magnifying glass and **No match**. The details keep exit code 1. Click the failure summary to skip empty searches and jump to errors such as an invalid pattern.
+- **Four nonzero exits, but only two failures?** In the demo, `grep` and `rg` simply found no matches. Click the failure summary to move between the invalid pattern and `false`. Each command keeps its original exit code.
 - **Did the fix work?** During a retry, jump to the previous failure for the same test command. Follow progress when Swift reports a test index. If Codex edits a file after tests pass, Flow flags the need for a retest.
 - **What did Codex use?** Scan skills, MCP calls and subtasks in one row. Expand a step to compare the request, terminal output and recorded return to the model. Choose **Follow latest** to catch up.
 - **What changed?** Click the grid to reveal files, search, Git, Docker and the interactive terminal. Open changes directly from the branch in the footer. Hide the rail for more reading space.
 - **Why do the numbers differ?** Open quota or session tokens from the footer. Click the cache hit-rate gap to rank turns by their impact on the session estimate, then inspect the opening request interval and the reason for the estimate.
-
-## Double-click to install. Upgrade in place.
-
-Extract the source and open **Install.command**. For a later upgrade, run the installer from the new source folder. It builds and checks the signer before quitting Perch, keeps a backup, then restarts the app. For a custom install, specify the original path as described below.
 
 ## First installation
 
