@@ -3,11 +3,13 @@
 <p align="center"><strong>开发所需，就在 Codex 身旁。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a></p>
 
-**Perch 1.2.1** 把轻量 IDE、工作流监控和 Token 分析放进 Codex 旁的 macOS 原生侧栏。切换本机或 SSH 对话，项目也跟着切换。
+**Perch 1.4.2** 是跟随 Codex 本机和 SSH 对话的 macOS 原生侧栏。可以就地编辑文件、追踪工具调用、分析 Token 用量，并查看网络健康与账号额度。
 
-[下载源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[下载源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.4.2.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="880" alt="Orbit · 轻量 IDE / 工作流监控 / Token 分析"></p>
+Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
+
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="880" alt="Orbit · 轻量 IDE / 工作流监控 / Token 分析 / 网络 / 额度"></p>
 
 *Orbit 模拟演示。界面与数据仅作示意。*
 
@@ -23,6 +25,10 @@
 
 从会话总量下钻到单轮，对照 Codex 记录和本地估算。按缓存偏差定位值得检查的轮次。估算只参考可见输入，不能用作账单。
 
+### 网络健康 · 回复还在继续吗？
+
+查看最近 30 分钟的会话记录和评分覆盖率。无需代理即可使用。额度查询超时后保留上次读数，自动模式下依次等待 10、30、60 秒重试。
+
 **让 Codex 工作，让你掌控全局。**
 
 Apple 芯片 · macOS 14+ · Xcode 命令行工具。检查源码后双击 **Install.command**。
@@ -33,7 +39,7 @@ Apple 芯片 · macOS 14+ · Xcode 命令行工具。检查源码后双击 **Ins
 
 1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
 2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
-3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。1.2.1 的构建号为 32。
+3. 等待构建完成。Perch 将安装到 `~/Applications/Perch.app` 并自动启动。
 
 安装器无需管理员权限，不会修改系统信任设置，也不会自动授权辅助功能或启用 Hook。
 
@@ -61,6 +67,12 @@ bash install.sh --app "$HOME/Tools/Perch.app"
 2. 打开 Codex 对话或选择本机目录。点击菜单栏小鸟 →「使用引导与更新」可重新打开引导。已有配置的用户升级后无需重新设置。
 3. 切到 Codex，打开「工作流」，查看最近一轮的操作。
 4. 如需精确跟随窗口，点「打开设置」，在「隐私与安全性 → 辅助功能」中开启 Perch，返回引导查看状态。也可以跳过，手动选项目。SSH 和实时转发均为可选项，编辑前请核对项目路径。
+
+## 网络健康
+
+直接打开本机 Codex 对话即可，无需配置 SSH、Docker、代理、代码托管账号或 Hook。在活动页点击底栏圆环。指数根据近期回复和连接中断记录估算，五分钟没有证据则显示「—」。点击大圆环查看明细。覆盖率表示可用评分项的权重占比，仅会话数据覆盖 70%，并非请求成功率。开发机只采用对应的远程会话记录。
+
+本机「详情」显示系统联网状态。打开面板时，Perch 可读取当前用户的 Clash Verge 套接字。可关闭代理读取，或在「设置」填写自己的 Mihomo Unix 套接字绝对路径。识别到多个策略组时可手动指定观察对象，不会切换节点。请仅连接可信控制器。其他客户端可使用仅会话模式，无需提供端口、密码或订阅。
 
 ## 如何理解用量
 
@@ -111,7 +123,7 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 
 折纸鸟旁显示本机 Codex CLI 返回的各周期中最低的剩余百分比。点击小鸟可以查看各周期的剩余和已用比例、重置时间及上次成功更新时间。切换到 SSH 项目时仍显示本机账号的额度。Perch 不保存登录令牌。刷新失败时，旧读数旁会标出 **!**。
 
-- 打开菜单后按 **⌘R** 立即刷新，也可以进入用量面板。在「设置」里可隐藏百分比，或关闭启动时、唤醒后及每 15 分钟一次的自动刷新。
+- 点击侧栏额度弹窗的刷新箭头，或打开菜单按 **⌘R**。自动模式下，Perch 在启动、唤醒、恢复联网时及每 15 分钟查询额度。临时故障后依次等待 10、30、60 秒重试，最多三次。关闭「设置」中的自动刷新后，仅手动查询。登录失效时清除旧读数。
 - 界面默认跟随系统语言，中文系统显示简体中文，其他系统显示英文。可从「语言」选择简体中文或英文，重新启动 Perch 后生效。命令、终端输出和文件内容保留原文。
 
 ## 按需开启实时输出

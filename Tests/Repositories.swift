@@ -8,6 +8,9 @@ import Foundation
    precondition(site.runs.path=="/example/demo/actions" && site.reviews.path=="/example/demo/pulls")
    precondition(site.branch("fix/typo")?.path=="/example/demo/tree/fix/typo")
   }
+  let generic=RepositorySite("ssh://git@forge.example.org/a/b.git")!
+  precondition(!generic.github && !generic.gitlab && generic.base.absoluteString=="https://forge.example.org/a/b")
+  precondition(RepositorySite("https://gitlab.com/a/b.git")?.gitlab==true)
   let gitlab=RepositorySite("git@gitlab.example.org:team/backend/api.git")!
   precondition(!gitlab.github && gitlab.reviews.path=="/team/backend/api/-/merge_requests")
   precondition(gitlab.runs.path=="/team/backend/api/-/pipelines")

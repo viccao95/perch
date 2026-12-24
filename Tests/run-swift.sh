@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
 python3 -B Tests/activity_fixture.py
+swiftc -module-cache-path "${TMPDIR:-/tmp}/perch-swift" Sources/Language.swift Sources/Network.swift Tests/NetworkTests.swift -o build/NetworkTests
+build/NetworkTests
 timeline=(Sources/Language.swift Sources/Repository.swift Sources/CommandRisk.swift Sources/Activity.swift Sources/Skills.swift Sources/Core.swift)
 swiftc -module-cache-path "${TMPDIR:-/tmp}/perch-swift" Sources/Language.swift Sources/Quota.swift Tests/QuotaTests.swift -o build/QuotaTests
 swiftc -module-cache-path "${TMPDIR:-/tmp}/perch-swift" "${timeline[@]}" Tests/Timeline.swift -o build/TimelineTests

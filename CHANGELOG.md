@@ -2,6 +2,24 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.4.2 · Usage refresh recovery\n\n- Retry temporary failures after 10, 30 and 60 seconds. Automatic mode also refreshes when the Mac reconnects. The usage popover has a refresh button and keeps the last successful reading during outages.
+
+## 1.4.1 · Optional network insights
+
+- Show score coverage and system connectivity. Detect active proxy groups without fixed names. Add an optional Mihomo Unix socket and a session-only mode. Check SwiftUI support before signing. Recognize user-installed Codex apps and avoid GitLab links on unknown hosts.
+
+## 1.4.0 · Codex network health
+
+- Flow shows an estimated score, 30 minutes of response history and a breakdown. SSH uses remote session evidence only. Missing or stale evidence is left unscored.
+
+## 1.3.0 · Mac network
+
+- Open the network icon beside usage to compare active OpenAI routes with the current Codex policy and last Clash Verge checks. Proxy traffic estimates run only while open.
+
+## 1.2.2 · Token usage recovery
+
+- Flow and cycle totals try the Command Line Tools Python when the system launcher fails. Flow identifies local Python, remote Python and SSH errors and offers a retry.
+
 ## 1.2.1 · Distinguish empty searches from errors
 
 - Flow shows a gray **No match** label when it can attribute exit code 1 to `grep`, `egrep`, `fgrep`, `git grep` or `rg`. The details retain the original exit code.

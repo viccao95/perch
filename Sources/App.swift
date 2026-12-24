@@ -89,6 +89,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  var busy=false
  var dirty:Bool {!text.utf8.elementsEqual(base.utf8)}
  var feed:Feed? {session == nil ? feeds.first:feeds.first{$0.url==session}}
+ var showNetwork=CommandLine.arguments.contains("--show-network")
  func applicationDidFinishLaunching(_ notification:Notification){
   prepareStream()
   Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] _ in

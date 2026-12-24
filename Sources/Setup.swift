@@ -124,7 +124,7 @@ struct SetupView:View {
     access ? tr("可以读取窗口信息以跟随位置和对话。","Perch can read window information to follow the window and chat."):tr("允许 Perch 读取窗口信息以跟随对话。请在“隐私与安全性 → 辅助功能”中开启 Perch，也可跳过。","Allow Perch to read window information for tracking. Enable Perch in Privacy & Security → Accessibility, or skip this step."),
     access ? tr("已开启","Enabled"):tr("打开设置","Open settings"),"access"){model.requestTracking()}.disabled(access)
    row("server.rack",tr("SSH 开发机 · 可选","SSH workspace · Optional"),tr("使用已有 SSH 别名。保存后重启，首次编辑前请核对项目路径。","Use an existing SSH alias. Restart after saving and verify the folder before editing."),tr("配置","Configure"),"ssh"){editWorkspace()}
-   row("waveform.path.ecg",tr("查看工作流","Inspect Flow"),tr("默认读取已有记录。实时输出需要单独审核 Hook，可能改变命令审批。","History works by default. Live output requires a separately trusted hook that can affect approvals."),tr("打开","Open"),"flow"){
+   row("waveform.path.ecg",tr("查看工作流","Inspect Flow"),tr("本机无需代理或 Docker。实时输出需另行信任 Hook，可能改变命令审批。","No proxy or Docker needed. Live output requires a trusted hook that can affect approvals."),tr("打开","Open"),"flow"){
     model.openFlow()
     if model.panel.isVisible {model.guide?.close()}else{waiting=true}
    }

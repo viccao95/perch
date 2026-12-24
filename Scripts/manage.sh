@@ -30,7 +30,8 @@ if [[ -e "$app" && ! -f "$pin" ]]; then
   fail "Missing signing-id for existing Perch. Restore its original pin or move the old app aside."
 fi
 [[ $(uname -m) == arm64 && $(sw_vers -productVersion | cut -d. -f1) -ge 14 ]] || fail "Requires Apple Silicon and macOS 14 or later."
-xcrun --find swiftc >/dev/null 2>&1 || fail "Install Command Line Tools with xcode-select --install, then retry."
+source Scripts/toolchain.sh
+perch_select_tools || fail "No compatible SwiftUI toolchain. Install or update Xcode Command Line Tools and verify your Xcode setup."
 if [[ ! -f "$pin" ]]; then
   [[ -z "${PERCH_SIGNING_ID:-}" ]] || fail "Pin your existing PERCH_SIGNING_ID in $pin before installing."
   /bin/bash Scripts/init-signing.sh "${PERCH_SIGNING_KEYCHAIN:-}"

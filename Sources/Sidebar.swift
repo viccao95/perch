@@ -543,8 +543,8 @@ struct CommandTimeline:View {
      }
     }
    }else if tokenSource != nil {
-    if reader.failed {
-     Button(tr("Token 用量不可用 · 重试","Tokens unavailable · Retry")){reader.start(tokenSource)}.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).frame(height:25)
+    if let failure=reader.failure {
+     Button(failure+tr(" · 重试"," · Retry")){reader.start(tokenSource)}.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).frame(height:25)
     }else{Text(tr("正在核对 Token…","Counting tokens…")).font(.caption).foregroundStyle(.secondary).frame(height:25)}
    }
    controls
@@ -553,7 +553,7 @@ struct CommandTimeline:View {
    Divider().onChange(of:kind){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
    results(turns,item,earlier:records.count-window.count)
    Divider()
-   StatusBar(quota:m.quota,remote:m.remote,report:usage)
+   StatusBar(quota:m.quota,remote:m.remote,report:usage,inFlow:true)
   }.onChange(of:tokenSource,initial:true){_,source in reader.start(source)}
    .onChange(of:tokenizer){_,_ in reader.start(tokenSource)}
    .onDisappear{reader.stop()}
@@ -602,6 +602,7 @@ struct StatusBar:View {
  @ObservedObject var quota:QuotaMonitor
  @ObservedObject var remote:Connection
  let report:TokenReport?
+ var inFlow=false
  @State private var usageOpen=false
  private var git:String {
   if m.page==4 {
@@ -621,6 +622,7 @@ struct StatusBar:View {
     Label(quota.remaining,systemImage:"chart.bar").fixedSize()
    }.help(tr("Codex 剩余额度","Codex remaining")).accessibilityIdentifier("perch.quota")
     .popover(isPresented:$usageOpen){quota.card.padding(8)}
+   NetworkButton(events:report?.health ?? [],remote:m.page==4,inFlow:inFlow,path:quota.path).id(m.page==4)
    if let report {TokenLine(pair:report.session,report:report).layoutPriority(1)}
    Spacer(minLength:0)
    Button{m.useTool(4)}label:{

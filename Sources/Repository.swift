@@ -43,6 +43,7 @@ enum RepositoryDiscovery {
 struct RepositorySite:Equatable {
  let base:URL
  let github:Bool
+ var gitlab:Bool {host=="gitlab.com" || host.hasPrefix("gitlab.") || host=="www.gitlab.com"}
  var host:String {base.host ?? ""}
  var reviews:URL {base.appendingPathComponent(github ? "pulls":"-/merge_requests")}
  var runs:URL {base.appendingPathComponent(github ? "actions":"-/pipelines")}

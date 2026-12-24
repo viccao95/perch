@@ -114,16 +114,20 @@ struct RepositoryLinks:View {
  let branch:String
  var body:some View {
   HStack(spacing:9){
-   Link(site.github ? "GitHub":"GitLab",destination:site.base)
+   Link(site.github ? "GitHub":site.gitlab ? "GitLab":site.host,destination:site.base)
     .fontWeight(.medium).help(site.base.absoluteString)
+   if site.github || site.gitlab {
    Link(site.github ? "PR":"MR",destination:site.reviews)
     .help(site.github ? tr("拉取请求","Pull requests"):tr("合并请求","Merge requests"))
    Link(site.github ? "Actions":tr("流水线","Pipelines"),destination:site.runs)
+   }
    Spacer(minLength:0)
    Menu{
     Link(tr("仓库","Repository"),destination:site.base)
+    if site.github || site.gitlab {
     if let url=site.branch(branch){Link(tr("当前分支","Current branch")+" · "+branch,destination:url)}
     Link(tr("问题","Issues"),destination:site.issues)
+    }
    }label:{Image(systemName:"arrow.up.right.square")}
     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(site.host)
   }.font(.caption).foregroundStyle(Color.accentColor).lineLimit(1)

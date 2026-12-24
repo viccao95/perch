@@ -3,11 +3,13 @@
 <p align="center"><strong>Everything you need, right beside Codex.</strong></p>
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a></p>
 
-**Perch 1.2.1** brings a lightweight IDE, workflow monitoring and token analysis to a native macOS sidebar that follows your local and SSH chats.
+**Perch 1.4.2** is a native macOS sidebar that follows local and SSH chats in Codex. Edit files, trace tool calls, compare token usage and check connection health and quota.
 
-[Download source ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[Download source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.4.2.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
-<p align="center"><img src="Assets/en/demo.gif" width="880" alt="Orbit · Lightweight IDE / Workflow / Tokens"></p>
+Apple Silicon · macOS 14+ · Xcode Command Line Tools · Build locally from source
+
+<p align="center"><img src="Assets/en/demo.gif" width="880" alt="Orbit · Lightweight IDE / Workflow / Tokens / Network / Quota"></p>
 
 *Orbit demo with a simulated interface and fictional data.*
 
@@ -23,6 +25,10 @@ Expand skills, MCP calls and subtasks to inspect inputs and recorded returns. Pi
 
 Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing.
 
+### Network health · Is Codex still responding?
+
+Check 30 minutes of response history and see how much evidence supports the score. No proxy required. If a quota check times out, Perch keeps the last reading and retries after 10, 30 and 60 seconds in automatic mode.
+
 **Let Codex work. Stay in control.**
 
 Apple Silicon · macOS 14+ · Xcode Command Line Tools. Review the source and double-click **Install.command**.
@@ -33,7 +39,7 @@ Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If
 
 1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
 2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
-3. When the build finishes, Perch opens from `~/Applications/Perch.app`. Version 1.2.1 is build 32.
+3. When the build finishes, Perch opens from `~/Applications/Perch.app`.
 
 The installer needs no administrator privileges. It leaves system trust, Accessibility and hooks unchanged.
 
@@ -61,6 +67,12 @@ Disable any Codex hooks that point into the app. Run `bash uninstall.sh` with th
 2. Open a Codex chat or choose a local folder. Click the menu bar bird → **Setup & Updates** to reopen the guide. Upgrades keep configured profiles.
 3. Switch to Codex and open Flow to see the most recent turn.
 4. For precise tracking, click **Open settings**, enable Perch under **Privacy & Security → Accessibility**, then return to the guide to check access. You can skip this and select projects manually. SSH and live forwarding are optional. Verify the project path before editing.
+
+## Network health
+
+Start with a local Codex conversation. No SSH account, Docker, proxy, Git hosting account or hook is required. Open Flow and click the ring in the footer. Recent recorded responses and stream interruptions provide an estimate. After five minutes without evidence, a dash replaces the score. Click the large ring for the breakdown. Coverage is the share of available scoring weights, not a success rate. A session alone covers 70%. Remote chats use their own records only.
+
+On the Mac, **Details** shows system connectivity and optional proxy inspection. Perch reads a user-owned Clash Verge socket while the panel is open. You can disable it or provide your own Mihomo Unix socket under **Configure**. Choose a group if automatic detection is ambiguous. Perch never changes nodes. Use only a trusted controller. Other clients work in session-only mode. No TCP controller, password or subscription is needed.
 
 ## Reading the usage numbers
 
@@ -111,7 +123,7 @@ Perch checks visible command text locally, including commands in SSH and subagen
 
 The number beside the bird shows the lowest remaining percentage across the usage windows reported by the local Codex CLI. Click the bird to see each window, its reset time, and the last successful update. Switching to an SSH project does not change the account. Perch stores no sign-in tokens. If a refresh fails, **!** marks the last known reading.
 
-- Press **⌘R** in the menu to refresh. Choose **Open usage dashboard** for details. In **Settings**, hide the percentage or turn off automatic checks at launch, after wake, and every 15 minutes.
+- Click the refresh arrow in the sidebar usage popover or press **⌘R** in the menu. In automatic mode, Perch checks at launch, after wake, on network recovery and every 15 minutes. Temporary failures trigger up to three retries after 10, 30 and 60 seconds. Turn off automatic refresh in **Settings** for manual checks only. A sign-in error clears previous readings.
 - The interface follows the system language by default, with English as the fallback. Choose **Language → English** or Simplified Chinese and reopen Perch to apply. Commands, output, and file contents stay in their original language.
 
 ## Live output is optional

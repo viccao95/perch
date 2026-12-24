@@ -14,12 +14,36 @@ import SwiftUI
    let path="build/acceptance/"+InterfaceLanguage.preference+"-"+suffix+".png"
    try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path))
   }
+  let routes=Data("""
+  {"proxies":{"Office":{"now":"Demo"},"Demo":{"now":"West","all":["West","East","North"]},"West":{"alive":true,"history":[{"delay":98,"time":"1970-01-01T01:40:00Z"}]},"East":{"alive":false,"history":[{"delay":0}]},"North":{}}}
+  """.utf8)
+  let empty=try NetworkSnapshot(connections:Data(#"{"connections":[]}"#.utf8),proxies:nil)
+  let networkSample=try NetworkSnapshot(connections:Data("""
+  {"connections":[{"id":"networkSample","metadata":{"host":"chatgpt.com"},"chains":["West","Office"],"upload":12345,"download":345678},{"id":"two","metadata":{"host":"github.com"},"chains":["West"],"download":76423}]}
+  """.utf8),proxies:routes)
+  var ledger=NetworkLedger()
+  ledger.add(empty)
+  ledger.add(networkSample)
+  try render(NetworkCard(sample:networkSample,ledger:ledger,change:"East → West"),"network")
+  let minutes=(72...100).filter{$0%5 != 0 || $0==100}.map{HealthMinute(minute:$0,reply:Double($0*60+5))}
+  let health=CodexHealth(events:minutes,remote:false,sample:networkSample,now:6010)
+  try render(HealthCard(health:health,remote:false,sample:networkSample),"health")
+  let standalone=CodexHealth(events:minutes,remote:false,sample:nil,now:6010)
+  let defaults=UserDefaults(suiteName:"app.perch.render.fresh")!
+  precondition(defaults.data(forKey:Workspace.key)==nil)
+  precondition(Workspace.valid("example","/srv/project",known:[])==nil)
+  precondition(Workspace.valid("example","/srv/project",known:["example"]) != nil)
+  try render(HealthCard(health:standalone,remote:false,failed:true,available:true).defaultAppStorage(defaults),"standalone")
+  let interrupted=CodexHealth(events:[HealthMinute(minute:100,retry:6007,count:1)],remote:true,sample:nil,now:6010)
+  try render(HealthCard(health:interrupted,remote:false),"interrupted")
   let current=TokenPair(id:"demo",codex:TokenAmount(input:120000,output:8420,cached:108000),perch:TokenAmount(input:117500,output:8100,cached:98700),models:["model-A":119420,"model-B":9000],encodings:["o200k"],fallback:true,perchModels:["model-A":116500,"model-B":9100],cacheReason:"expired",gapSeconds:60031)
   let previous=TokenPair(id:"chat",codex:TokenAmount(input:23510,output:401,cached:0),perch:TokenAmount(input:23009,output:300,cached:0),cacheReason:"first")
   let fixture=TokenReport(turns:[previous,current],codex:TokenAmount(input:143510,output:8821,cached:108000),perch:TokenAmount(input:140509,output:8400,cached:98700),partial:true)
   let weekly=QuotaWindow(usedPercent:26,windowDurationMins:10080,resetsAt:1800000000)
   let cycle=CycleUsage(cached:384500000,input:421820300,output:808200,models:["model-A":411500000,"model-B":11128500],partial:false)
-  try render(QuotaCard(rows:[weekly],last:Date(timeIntervalSince1970:1799540000),error:nil,busy:false,plan:"plus",cycle:cycle),"cycle")
+  try render(QuotaCard(rows:[weekly],last:Date(timeIntervalSince1970:1799540000),error:nil,busy:false,plan:"plus",cycle:cycle,onRefresh:{}),"cycle")
+  try render(QuotaCard(rows:[weekly],last:Date(timeIntervalSince1970:1799540000),error:QuotaIssue.timeout.message,busy:false,plan:"plus",cycle:cycle,retryAt:Date().addingTimeInterval(10),onRefresh:{}),"retry")
+  try render(QuotaCard(rows:[],last:nil,error:QuotaIssue.signIn.message,busy:false,onRefresh:{}),"login")
   precondition(current.delta=="-2.2%")
   precondition(abs(current.cacheGap! + 6)<0.0001 && current.perch?.uncached==18800)
   precondition(previous.cacheGap==0)

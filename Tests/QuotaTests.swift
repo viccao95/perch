@@ -2,12 +2,70 @@ import Foundation
 
 @main struct QuotaTests {
     static func main() throws {
+        let home=URL(fileURLWithPath:"/example/Library Home/Applications")
+        let cli=codexCLI(applications:[home],exists:{$0=="/example/Library Home/Applications/Codex.app/Contents/Resources/codex"})
+        precondition(cli != nil && codexCLI(applications:[],exists:{_ in false})==nil)
         func parse(_ json: String) throws -> [QuotaWindow] {
             try JSONDecoder().decode(QuotaReply.self, from: Data(json.utf8)).windows()
         }
+        // An unavailable system launcher must not consume the worker input.
+        let worker = Process(), input = Pipe(), output = Pipe()
+        TokenPython.configure(worker, arguments: ["-c", "import sys; print(sys.argv[1],sys.stdin.read())", "a $value"], primary: "/usr/bin/false", fallback: "/usr/bin/python3")
+        worker.standardInput = input
+        worker.standardOutput = output
+        try worker.run()
+        input.fileHandleForWriting.write(Data("vocabulary".utf8))
+        input.fileHandleForWriting.closeFile()
+        worker.waitUntilExit()
+        precondition(worker.terminationStatus == 0)
+        precondition(output.fileHandleForReading.readDataToEndOfFile() == Data("a $value vocabulary\n".utf8))
         let weekly = try parse(#"{"rateLimits":{"secondary":{"usedPercent":14,"windowDurationMins":10080}}}"#)
         precondition(weekly.count == 1 && weekly[0].left == 86)
         let en = CommandLine.arguments.last == "en"
+        var retry=QuotaRecovery()
+        let delays=(0..<4).map{_ in retry.delay(for:.timeout,automatic:true)}
+        precondition(delays == [10,30,60,nil])
+        retry.reset()
+        precondition(retry.delay(for:.network,automatic:false)==nil)
+        precondition(retry.delay(for:.signIn,automatic:true)==nil)
+        precondition(retry.delay(for:.service,automatic:true)==10)
+        precondition(QuotaIssue.rpc(["code":401]) == .signIn)
+        precondition(QuotaIssue.rpc(["message":"HTTP 503: token PRIVATE"]) == .service)
+        precondition(QuotaIssue.rpc(["message":"request timed out"]) == .timeout)
+        precondition(QuotaIssue.rpc(["message":"error sending request"]) == .network)
+        precondition(QuotaIssue.rpc(["message":"HTTP 429"]) == .limited)
+        precondition(QuotaIssue.rpc(["message":"unexpected PRIVATE"]) == .failed)
+        precondition(!QuotaIssue.rpc(["message":"PRIVATE"]).message.contains("PRIVATE"))
+        let monitor=QuotaMonitor()
+        monitor.finish(.success(QuotaSnapshot(rows:weekly,plan:"plus",usage:nil)),automatic:false)
+        let stamp=monitor.last
+        monitor.finish(.failure(QuotaIssue.timeout),automatic:false)
+        precondition(monitor.last==stamp && monitor.remaining=="86% !" && monitor.card.plan=="plus")
+        precondition(monitor.errorText==QuotaIssue.timeout.message)
+        monitor.finish(.success(QuotaSnapshot(rows:weekly,plan:"plus",usage:nil)),automatic:false)
+        precondition(monitor.remaining=="86%" && monitor.errorText==nil)
+        monitor.finish(.failure(QuotaIssue.signIn),automatic:false)
+        precondition(monitor.rows.isEmpty && monitor.card.plan==nil && monitor.last==nil)
+        monitor.finish(.failure(QuotaIssue.timeout),automatic:true)
+        let delay=monitor.card.retryAt?.timeIntervalSinceNow ?? -1
+        guard (9...11).contains(delay) else {print("Timer incorrect",delay);exit(1)}
+        monitor.finish(.success(QuotaSnapshot(rows:weekly,plan:nil,usage:nil)),automatic:true)
+        precondition(monitor.card.retryAt==nil)
+        var link=QuotaRecovery()
+        precondition(!link.reconnected(true,automatic:true))
+        precondition(!link.reconnected(false,automatic:true))
+        precondition(link.reconnected(true,automatic:true))
+        precondition(!link.reconnected(true,automatic:true))
+        precondition(!link.reconnected(false,automatic:false))
+        precondition(!link.reconnected(true,automatic:false))
+        let unavailable = Process()
+        TokenPython.configure(unavailable, arguments: [], primary: "/usr/bin/false", fallback: "/usr/bin/false")
+        try unavailable.run()
+        unavailable.waitUntilExit()
+        precondition(unavailable.terminationStatus == 69)
+        precondition(TokenPython.issue(69, remote: true).contains(en ? "Remote Python" : "远程 Python"))
+        precondition(TokenPython.issue(69, remote: false).contains(en ? "Local Python" : "本机 Python"))
+        precondition(TokenPython.issue(255, remote: true).contains("SSH"))
         precondition(weekly[0].label == (en ? "Weekly" : "每周"))
         precondition(weekly[0].reset == (en ? "Unavailable" : "暂未提供"))
         let rows = try parse(#"{"rateLimits":{"primary":{"usedPercent":95}},"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":8.8,"windowDurationMins":300},"secondary":{"usedPercent":31,"resetsAt":1800000000}}}}"#)

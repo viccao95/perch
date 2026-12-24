@@ -216,12 +216,42 @@ class Ledger:
         self.partial = False
         self.direct = set()
         self.responses = set()
+        self.health = {}
+
+    def signal(self,kind,p,stamp):
+        t = p.get('type')
+        if kind == 'response_item' and t == 'message' and p.get('role') == 'assistant':
+            field = 'reply'
+        elif kind == 'event_msg' and t in ('agent_message','raw_response_completed'):
+            field = 'reply'
+        elif kind == 'event_msg' and t == 'stream_error':
+            field = 'retry'
+        elif kind == 'event_msg' and t == 'error':
+            code = p.get('codex_error_info')
+            if isinstance(code,dict):
+                code = next(iter(code),None)
+            if code not in (
+                    'response_stream_connection_failed','response_stream_disconnected','http_connection_failed',
+                    'responseStreamConnectionFailed','responseStreamDisconnected','httpConnectionFailed'):
+                return
+            field = 'failure'
+        else:
+            return
+        minute = int(stamp)//60
+        bucket = self.health.setdefault(minute,dict(minute=minute,reply=0,retry=0,failure=0,count=0))
+        bucket[field] = max(bucket[field],stamp)
+        if field != 'reply':
+            bucket['count'] += 1
+        if len(self.health)>30:
+            del self.health[min(self.health)]
 
     def row(self,key):
         return self.rows.setdefault(key,dict(id=key,codex=None,perch=None))
 
     def add(self,kind,p,stamp=None):
         t = p.get('type')
+        if stamp is not None:
+            self.signal(kind,p,stamp)
         key = p.get('turn_id')
         if not isinstance(key,str) or not re.fullmatch('[a-zA-Z0-9_-]{1,100}',key):
             key = None
@@ -294,7 +324,7 @@ class Ledger:
         total = {k:sum(a[k] for a in parts) for k in ('input','output')} if parts else None
         if total and all('cached' in a for a in parts):
             total['cached'] = sum(a['cached'] for a in parts)
-        return dict(turns=rows,codex=self.official,perch=total,partial=self.partial or self.estimate.partial)
+        return dict(health=list(self.health.values()),turns=rows,codex=self.official,perch=total,partial=self.partial or self.estimate.partial)
 
 def transcript(home,session,root):
     if root:
@@ -336,7 +366,7 @@ def watch(path,count,once=False,mode='auto'):
                 try:
                     o = json.loads(line)
                     stamp = None
-                    if o['type'] == 'response_item' and isinstance(o.get('timestamp'),str):
+                    if o['type'] in ('event_msg','response_item') and isinstance(o.get('timestamp'),str):
                         try:
                             stamp = datetime.fromisoformat(o['timestamp'].replace('Z','+00:00')).timestamp()
                         except (ValueError,OverflowError,OSError):

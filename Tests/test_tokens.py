@@ -2,6 +2,20 @@ import unittest
 from Sources.tokens import Ledger, counter
 
 class Tokens(unittest.TestCase):
+    def test_health(self):
+        ledger=Ledger(len)
+        ledger.add('response_item',message('user','reconnecting'),6001)
+        ledger.add('event_msg',dict(type='exec_command_end',exit_code=1),6002)
+        self.assertEqual(ledger.report()['health'],[])
+        ledger.add('event_msg',dict(type='stream_error',message='private'),6003)
+        ledger.add('response_item',message('assistant','ok'),6010)
+        self.assertEqual(ledger.report()['health'],[dict(minute=100,reply=6010,retry=6003,failure=0,count=1)])
+        ledger.add('event_msg',dict(type='error',codex_error_info={'responseStreamDisconnected':{}}),6010.9)
+        self.assertGreater(ledger.report()['health'][0]['failure'],6010)
+        for i in range(101,140):
+            ledger.add('event_msg',dict(type='agent_message'),i*60)
+        self.assertEqual(len(ledger.report()['health']),30)
+
     def test_prefix_is_independent_and_does_not_count_the_previous_reply(self):
         for official in (0, 1100):
             l=Ledger(len)

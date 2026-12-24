@@ -32,6 +32,7 @@ struct TokenPair:Decodable,Identifiable {
  }
 }
 struct TokenReport:Decodable {
+ var health:[HealthMinute]? = nil
  let turns:[TokenPair]
  let codex:TokenAmount?,perch:TokenAmount?
  let partial:Bool
@@ -63,49 +64,50 @@ enum TokenSource:Equatable {
 // Only the selected Flow owns a reader. Closing the pipe also ends the remote poll.
 @MainActor final class TokenReader:ObservableObject {
  @Published var report:TokenReport?
- @Published var failed=false
+ @Published var failure:String?
  private var process:Process?
  private var input:FileHandle?
  func stop(){
   try? input?.close();input=nil
   if let process,process.isRunning {process.terminate()}
-  process=nil;report=nil;failed=false
+  process=nil;report=nil;failure=nil
  }
  func start(_ source:TokenSource?){
   stop()
   guard let source else{return}
+  let setupFailure=tr("Token 初始化失败","Token setup failed")
   guard let script=Bundle.main.url(forResource:"tokens",withExtension:"py"),
         let vocab=Bundle.main.url(forResource:"o200k",withExtension:"gz"),
         let second=Bundle.main.url(forResource:"cl100k",withExtension:"gz"),
         let code=try? Data(contentsOf:script),var data=try? Data(contentsOf:vocab),
-        let other=try? Data(contentsOf:second) else{failed=true;return}
+        let other=try? Data(contentsOf:second) else{failure=setupFailure;return}
   let p=Process()
   let args:[String]
+  let remote:Bool
   switch source {
-  case .file(let url):args=[url.path,""]
+  case .file(let url):remote=false;args=[url.path,""]
   case .ssh(let id):
-   guard UUID(uuidString:id) != nil,Workspace.current != nil else{failed=true;return}
-   args=[id,Workspace.path]
+   guard UUID(uuidString:id) != nil,Workspace.current != nil else{failure=setupFailure;return}
+   remote=true;args=[id,Workspace.path]
   }
   let mode=UserDefaults.standard.string(forKey:"perch.tokenizer") ?? "auto"
   let parameters:[Any]=[args[0],args[1],data.count,mode]
   data.append(other)
-  guard let payload=try? JSONSerialization.data(withJSONObject:parameters).base64EncodedString() else{failed=true;return}
+  guard let payload=try? JSONSerialization.data(withJSONObject:parameters).base64EncodedString() else{failure=setupFailure;return}
   let run="import base64;exec(base64.b64decode(\""+code.base64EncodedString()+"\"))"
   switch source {
   case .file:
-   p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-   p.arguments=["-I","-B","-c",run,payload,String(data.count)]
+   TokenPython.configure(p,arguments:["-c",run,payload,String(data.count)])
   case .ssh:
    p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
-   let command="/usr/bin/python3 -I -B -c '"+run+"' "+payload+" "+String(data.count)
+   let command="/usr/bin/python3 -I -B -c 'import sqlite3, gzip, json' </dev/null >/dev/null 2>&1 || exit 69; exec /usr/bin/python3 -I -B -c '"+run+"' "+payload+" "+String(data.count)
    p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,command]
   }
   let pipe=Pipe(),out=Pipe()
   p.standardInput=pipe;p.standardOutput=out;p.standardError=FileHandle.nullDevice
   let writer=pipe.fileHandleForWriting
   _=fcntl(writer.fileDescriptor,F_SETNOSIGPIPE,1)
-  do {try p.run()}catch{failed=true;return}
+  do {try p.run()}catch{failure=setupFailure;return}
   process=p;input=writer
   DispatchQueue.global(qos:.utility).async { [weak self] in
    do {try writer.write(contentsOf:data)} catch {try? writer.close()}
@@ -126,7 +128,10 @@ enum TokenSource:Equatable {
    }
    p.waitUntilExit()
    DispatchQueue.main.async { [weak self] in
-    if self?.process===p {self?.stop();self?.failed=true}
+    if self?.process===p {
+     self?.stop()
+     self?.failure=TokenPython.issue(p.terminationStatus,remote:remote)
+    }
    }
   }
  }

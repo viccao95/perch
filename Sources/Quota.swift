@@ -1,5 +1,20 @@
 import Cocoa
 import SwiftUI
+import Network
+import Combine
+
+final class MacPath:ObservableObject {
+ private let monitor=NWPathMonitor()
+ @Published var available:Bool?
+ func start(){
+  monitor.pathUpdateHandler={ [weak self] path in
+   self?.available=path.status == .satisfied ? true:path.status == .unsatisfied ? false:nil
+  }
+  monitor.start(queue:.main)
+ }
+ deinit {monitor.cancel()}
+}
+
 
 struct QuotaWindow: Decodable {
     let usedPercent: Double
@@ -25,15 +40,57 @@ struct QuotaLimits: Decodable { let primary,secondary: QuotaWindow?; let planTyp
 struct QuotaReply: Decodable {
     let accountId:String?
     func windows() throws -> [QuotaWindow] {
-        guard let limits = rateLimitsByLimitId?["codex"] ?? rateLimits else { throw QuotaIssue.failed }
+        guard let limits = rateLimitsByLimitId?["codex"] ?? rateLimits else { throw QuotaIssue.format }
         let rows = [limits.primary, limits.secondary].compactMap { $0 }
-        guard !rows.isEmpty else { throw QuotaIssue.failed }
+        guard !rows.isEmpty else { throw QuotaIssue.format }
         return rows
     }
     let rateLimits: QuotaLimits?
     let rateLimitsByLimitId: [String:QuotaLimits]?
 }
-enum QuotaIssue: Error { case missing, failed }
+enum QuotaIssue: Error {
+    case missing, failed, timeout, network, service, signIn, limited, format
+
+    // Never surface raw server messages. They can contain URLs or account details.
+    static func rpc(_ error:[String:Any])->Self {
+        let text=(error["message"] as? String ?? "").lowercased()
+        let code=error["code"] as? Int
+        func matches(_ pattern:String)->Bool { text.range(of:pattern,options:.regularExpression) != nil }
+        if code==401 || matches(#"\b401\b|unauthorized|not logged in|login required|sign.in required|token expired"#) {return .signIn}
+        if code==429 || matches(#"\b429\b|too many requests"#) {return .limited}
+        if matches("timed out|timeout|deadline exceeded") {return .timeout}
+        if (500...599).contains(code ?? 0) || matches(#"\b5\d\d\b|service unavailable"#) {return .service}
+        if matches("network|connection|dns|sending request|offline") {return .network}
+        return .failed
+    }
+    var message:String {
+        switch self {
+        case .missing:return tr("未找到 Codex CLI","Codex CLI not found")
+        case .signIn:return tr("请重新登录 Codex","Sign in to Codex again")
+        case .limited:return tr("请求过于频繁，请稍后刷新","Too many requests. Try later.")
+        case .network:return tr("无法连接额度服务","Cannot reach usage service")
+        case .timeout:return tr("额度查询超时","Usage request timed out")
+        case .service:return tr("额度服务暂时不可用","Usage service unavailable")
+        case .format:return tr("未读到可用的额度数据","No usable quota data")
+        case .failed:return tr("额度刷新未完成","Usage refresh failed")
+        }
+    }
+}
+struct QuotaRecovery {
+    private var offline=false
+    mutating func reconnected(_ connected:Bool,automatic:Bool)->Bool {
+        defer {offline = !connected}
+        return automatic && offline && connected
+    }
+    private var attempt=0
+    mutating func reset() {attempt=0}
+    mutating func delay(for issue:QuotaIssue,automatic:Bool)->Int? {
+        let delays=[10,30,60]
+        guard automatic,[.timeout,.network,.service,.failed].contains(issue),attempt<delays.count else{return nil}
+        defer {attempt+=1}
+        return delays[attempt]
+    }
+}
 struct CacheBreakdown:View {
     let input:Int
     let cached:Int?
@@ -62,6 +119,35 @@ struct CacheBreakdown:View {
     }
 }
 
+enum TokenPython {
+    struct Failure: Error { let status: Int32 }
+    static func issue(_ status: Int32, remote: Bool) -> String {
+        if status == 69 {
+            return remote ? tr("远程 Python 不可用","Remote Python unavailable")
+                          : tr("本机 Python 不可用","Local Python unavailable")
+        }
+        if remote && status == 255 { return tr("SSH 连接失败","SSH connection failed") }
+        return tr("Token 记录读取失败","Token read failed")
+    }
+
+    // Probe inside the child so neither Xcode nor a failed probe blocks the UI or reads the payload.
+    static func configure(_ process: Process, arguments: [String],
+                          primary: String = "/usr/bin/python3",
+                          fallback: String = "/Library/Developer/CommandLineTools/usr/bin/python3") {
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        let launch = """
+        for python in "$1" "$2"; do
+            if "$python" -I -B -c 'import sqlite3, gzip, json' </dev/null >/dev/null 2>&1; then
+                shift 2
+                exec "$python" -I -B "$@"
+            fi
+        done
+        exit 69
+        """
+        process.arguments = ["-c", launch, "perch-tokens", primary, fallback] + arguments
+    }
+}
+
 struct CycleUsage: Decodable {
     var cached:Int? = nil
     let input, output: Int
@@ -74,8 +160,7 @@ struct CycleUsage: Decodable {
               let end=window?.resetsAt, end>Date().timeIntervalSince1970,
               let script=Bundle.main.url(forResource:"cycle",withExtension:"py") else {return nil}
         let p=Process(), input=Pipe(), output=Pipe()
-        p.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-        p.arguments=["-I","-B",script.path]
+        TokenPython.configure(p, arguments:[script.path])
         p.standardInput=input; p.standardOutput=output; p.standardError=FileHandle.nullDevice
         let params:[String:Any]=["account":account,"user":user,"start":end-Double(duration)*60,"end":end]
         let data=try JSONSerialization.data(withJSONObject:params)
@@ -87,7 +172,7 @@ struct CycleUsage: Decodable {
         try input.fileHandleForWriting.close()
         let bytes=output.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        guard p.terminationStatus==0 else{return nil}
+        guard p.terminationStatus==0 else{throw TokenPython.Failure(status:p.terminationStatus)}
         let result=try JSONDecoder().decode(Self.self,from:bytes)
         guard result.input>=0,result.output>=0,result.input<=Int.max-result.output,!result.models.isEmpty else{return nil}
         return result
@@ -97,18 +182,23 @@ struct QuotaSnapshot {
     let rows:[QuotaWindow]
     let plan:String?
     let usage:CycleUsage?
+    var cycleIssue:String? = nil
 }
 func longestWindow(_ rows:[QuotaWindow])->QuotaWindow? {
     rows.filter{$0.resetsAt != nil && ($0.windowDurationMins ?? 0)>0}
         .max{($0.windowDurationMins ?? 0)<($1.windowDurationMins ?? 0)}
 }
+func codexCLI(applications:[URL],exists:(String)->Bool)->String? {
+    let candidates = applications.flatMap { folder in
+        ["ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+         "Codex.app/Contents/Resources/codex"].map {folder.appendingPathComponent($0).path}
+    } + ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
+    return candidates.first(where:exists)
+}
 func queryQuota() throws -> QuotaSnapshot {
-    let candidates = [
-        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-        "/Applications/Codex.app/Contents/Resources/codex",
-        "/opt/homebrew/bin/codex", "/usr/local/bin/codex"
-    ]
-    guard let cli = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { throw QuotaIssue.missing }
+    let fm=FileManager.default
+    let apps=[URL(fileURLWithPath:"/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+    guard let cli=codexCLI(applications:apps,exists:fm.isExecutableFile(atPath:)) else {throw QuotaIssue.missing}
     let p = Process(), input = Pipe(), output = Pipe()
     p.executableURL = URL(fileURLWithPath:cli)
     p.arguments = ["app-server","--listen","stdio://"]
@@ -117,8 +207,9 @@ func queryQuota() throws -> QuotaSnapshot {
     p.standardOutput = output
     p.standardError = FileHandle.nullDevice
     try p.run()
+    let deadline=DispatchTime.now()+25
     let timeout = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline:.now()+25,execute:timeout)
+    DispatchQueue.global().asyncAfter(deadline:deadline,execute:timeout)
     defer {
         timeout.cancel()
         try? input.fileHandleForWriting.close()
@@ -133,13 +224,17 @@ func queryQuota() throws -> QuotaSnapshot {
     var buf = Data()
     while true {
         let chunk = output.fileHandleForReading.availableData
-        if chunk.isEmpty { throw QuotaIssue.failed }
+        if chunk.isEmpty { throw DispatchTime.now() >= deadline ? QuotaIssue.timeout : QuotaIssue.failed }
         buf.append(chunk)
         while let i = buf.firstIndex(of:10) {
             let line = Data(buf[..<i])
             buf.removeSubrange(...i)
             guard let obj = (try? JSONSerialization.jsonObject(with:line)) as? [String:Any],
                   let id = obj["id"] as? Int else { continue }
+            if let error=obj["error"] as? [String:Any] {
+                // Older servers can omit the optional account identity method.
+                if id != 3 || error["code"] as? Int != -32601 {throw QuotaIssue.rpc(error)}
+            }
             if id == 3 {
                 user = (obj["result"] as? [String:Any])?["userId"] as? String
                 try send(#"{"method":"account/rateLimits/read","id":2}"#)
@@ -150,22 +245,30 @@ func queryQuota() throws -> QuotaSnapshot {
                 try send(#"{"method":"initialized","params":{}}"#)
                 try send(#"{"method":"account/read","id":3,"params":{"refreshToken":false}}"#)
             } else if id == 2 {
-                let r = try JSONDecoder().decode(QuotaReply.self,from:JSONSerialization.data(withJSONObject:result))
+                guard let r = try? JSONDecoder().decode(QuotaReply.self,from:JSONSerialization.data(withJSONObject:result)) else {throw QuotaIssue.format}
                 let rows=try r.windows()
-                let usage=try? CycleUsage.read(r.accountId,user,longestWindow(rows))
+                var usage:CycleUsage?
+                var issue:String?
+                do { usage=try CycleUsage.read(r.accountId,user,longestWindow(rows)) }
+                catch { issue=TokenPython.issue((error as? TokenPython.Failure)?.status ?? 1,remote:false) }
                 let plan=r.rateLimitsByLimitId?["codex"]?.planType ?? r.rateLimits?.planType
-                return QuotaSnapshot(rows:rows,plan:plan,usage:usage)
+                return QuotaSnapshot(rows:rows,plan:plan,usage:usage,cycleIssue:issue)
             }
         }
     }
 }
 final class QuotaMonitor: NSObject, ObservableObject {
+    let path=MacPath()
+    private var pathObserver:AnyCancellable?
+    private var recovery=QuotaRecovery()
+    private var pending:Timer?
     private weak var item: NSStatusItem?
     private weak var usageView: NSHostingView<QuotaCard>?
     private weak var refreshItem: NSMenuItem?
     private var plan:String?
     private var cycle:CycleUsage?
-    var card: QuotaCard { QuotaCard(rows: rows, last: last, error: errorText, busy: busy,plan:plan,cycle:cycle) }
+    private var cycleIssue:String?
+    var card: QuotaCard { QuotaCard(rows: rows, last: last, error: errorText, busy: busy,plan:plan,cycle:cycle,cycleIssue:cycleIssue,retryAt:pending?.fireDate,onRefresh:{[weak self] in self?.refresh()}) }
     private var refreshTitle: String {
         busy ? tr("正在刷新…","Refreshing…") : tr("立即刷新额度","Refresh usage")
     }
@@ -181,6 +284,12 @@ final class QuotaMonitor: NSObject, ObservableObject {
     var errorText: String?
     func start(_ item: NSStatusItem) {
         self.item = item
+        pathObserver=path.$available.compactMap{$0}.removeDuplicates().sink{[weak self] available in
+            guard let self else{return}
+            let enabled=self.automatic
+            if self.recovery.reconnected(available,automatic:enabled) {self.refresh()}
+        }
+        path.start()
         item.button?.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
         Timer.scheduledTimer(withTimeInterval:900,repeats:true) { [weak self] _ in self?.poll() }
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(wake(_:)),name:NSWorkspace.didWakeNotification,object:nil)
@@ -193,31 +302,57 @@ final class QuotaMonitor: NSObject, ObservableObject {
     @objc func wake(_ note:Notification) {
         DispatchQueue.main.asyncAfter(deadline:.now()+6) { self.poll() }
     }
+    private func cancelRetry() {
+        pending?.invalidate()
+        pending=nil
+        recovery.reset()
+    }
     @objc func refresh() {
-        guard !busy else { return }
-        busy = true
+        guard !busy else {return}
+        cancelRetry()
+        request()
+    }
+    private func request() {
+        guard !busy else{return}
+        busy=true
         render()
         DispatchQueue.global(qos:.utility).async {
-            let result = Result { try queryQuota() }
-            DispatchQueue.main.async {
-                self.busy = false
-                switch result {
-                case .success(let snapshot):
-                    self.rows = snapshot.rows
-                    self.cycle = snapshot.usage
-                    self.plan = snapshot.plan
-                    self.last = Date()
-                    self.errorText = nil
-                case .failure(let error):
-                    self.cycle=nil;self.plan=nil
-                    self.errorText = error as? QuotaIssue == .missing ? tr("未找到 Codex CLI","Codex CLI not found") : tr("刷新失败，请检查网络和登录状态","Check your connection and Codex sign-in")
-                }
-                self.render()
-            }
+            let result=Result {try queryQuota()}
+            DispatchQueue.main.async {self.finish(result,automatic:self.automatic)}
         }
     }
+    func finish(_ result:Result<QuotaSnapshot,Error>,automatic:Bool) {
+        busy=false
+        switch result {
+        case .success(let snapshot):
+            cancelRetry()
+            rows=snapshot.rows
+            cycle=snapshot.usage
+            cycleIssue=snapshot.cycleIssue
+            plan=snapshot.plan
+            last=Date()
+            errorText=nil
+        case .failure(let error):
+            let issue=error as? QuotaIssue ?? .failed
+            if issue == .signIn {
+                rows=[];cycle=nil;plan=nil;cycleIssue=nil;last=nil
+            }
+            errorText=issue.message
+            if let delay=recovery.delay(for:issue,automatic:automatic) {
+                let timer=Timer(timeInterval:Double(delay),repeats:false){[weak self] _ in
+                    guard let self else{return}
+                    self.pending=nil
+                    if self.automatic {self.request()}
+                }
+                pending=timer
+                RunLoop.main.add(timer,forMode:.common)
+            }
+        }
+        render()
+    }
     var remaining:String {
-        errorText != nil ? "!" : rows.map(\.left).min().map { "\($0)%" } ?? (busy ? "…" : "—")
+        if let value=rows.map(\.left).min() {return "\(value)%"+(errorText==nil ? "":" !")}
+        return busy ? "…" : errorText==nil ? "—":"!"
     }
     private func render() {
         objectWillChange.send()
@@ -244,6 +379,7 @@ final class QuotaMonitor: NSObject, ObservableObject {
     }
     @objc private func toggleAuto() {
         UserDefaults.standard.set(automatic, forKey: "quota.manualOnly")
+        cancelRetry()
         render()
         poll()
     }
@@ -297,13 +433,16 @@ struct QuotaCard: View {
     let busy: Bool
     var plan:String?
     var cycle:CycleUsage?
+    var cycleIssue:String? = nil
+    var retryAt:Date?
+    var onRefresh:(()->Void)?
     private func compact(_ n:Int)->String {
         if n>=1000000 {return String(format:"%.2fM",Double(n)/1000000)}
         if n>=1000 {return String(format:"%.1fK",Double(n)/1000)}
         return String(n)
     }
     @ViewBuilder private var breakdown:some View {
-        if let window=longestWindow(rows),error==nil {
+        if let window=longestWindow(rows) {
             Divider()
             HStack {
                 Text(tr("本机 · ","This Mac · ")+window.label)
@@ -311,7 +450,7 @@ struct QuotaCard: View {
                 if let cycle {
                     Text(cycle.total.formatted()+" tokens").fontWeight(.semibold)
                 } else {
-                    Text(tr("暂无用量记录","No records")).foregroundStyle(.secondary)
+                    Text(cycleIssue ?? tr("暂无用量记录","No records")).foregroundStyle(.secondary)
                 }
             }.lineLimit(1).minimumScaleFactor(0.84)
             if let cycle {
@@ -357,14 +496,26 @@ struct QuotaCard: View {
                 if busy {
                     Text(tr("正在刷新…","Refreshing…")).foregroundStyle(.secondary)
                 } else if let last {
-                    Text(tr("更新于 ","Updated ") + updated(last))
+                    Text((error==nil ? tr("更新于 ","Updated "):tr("上次成功 ","Last OK ")) + updated(last))
                         .foregroundStyle(.secondary).font(.system(size: 11))
                 }
+                if let onRefresh {
+                    Button(action:onRefresh){Image(systemName:"arrow.clockwise").frame(width:22,height:22)}
+                        .buttonStyle(.plain).disabled(busy)
+                        .accessibilityLabel(tr("刷新额度","Refresh usage")).help(tr("刷新额度","Refresh usage"))
+                        .accessibilityIdentifier("perch.quota.refresh")
+                }
             }
-            if let error {
+            if let error,!busy {
                 Label(error, systemImage:"exclamationmark.triangle").foregroundStyle(.orange).font(.system(size:12))
+                if let retryAt {
+                    HStack(spacing:4) {
+                        Text(tr("自动重试倒计时","Retry in"))
+                        Text(retryAt,style:.timer)
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
             } else if rows.isEmpty && !busy {
-                Text(tr("点按下方刷新额度","Refresh below to check usage")).foregroundStyle(.secondary)
+                Text(tr("点按刷新按钮查看额度","Refresh to check usage")).foregroundStyle(.secondary)
             }
             ForEach(rows.indices, id: \.self) { i in
                 let row = rows[i]
