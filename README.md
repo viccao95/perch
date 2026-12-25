@@ -3,15 +3,15 @@
 <p align="center"><strong>Everything you need, right beside Codex.</strong></p>
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a></p>
 
-**Perch 1.4.2** is a native macOS sidebar that follows local and SSH chats in Codex. Edit files, trace tool calls, compare token usage and check connection health and quota.
+**Perch 1.8.1-rc.1 · Source prerelease** brings a lightweight IDE, workflow monitoring and token analysis to one native macOS sidebar. Follow Codex across local and SSH chats, see which test failed, then open the diff or edit the file in place.
 
-[Download source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.4.2.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[Download prerelease source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.1-rc.1.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple Silicon · macOS 14+ · Xcode Command Line Tools · Build locally from source
 
-<p align="center"><img src="Assets/en/demo.gif" width="880" alt="Orbit · Lightweight IDE / Workflow / Tokens / Network / Quota"></p>
+<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Orbit · Test retries, toolbox, Developer mode and token comparison"></p>
 
-*Orbit demo with a simulated interface and fictional data.*
+*Perch views rendered with fictional Orbit test data.*
 
 ### Lightweight IDE · Tweak a setting in place
 
@@ -19,11 +19,11 @@ Search the project, compare files in highlighted tabs and review the Git diff. O
 
 ### Workflow · Did the fix hold?
 
-Expand skills, MCP calls and subtasks to inspect inputs and recorded returns. Pin earlier output while the header tracks the latest retry. Live shell output requires the optional relay.
+Flow brings skills, MCP requests, subagents and test outcomes together. Jump to the failed step or open Developer mode for the arguments and recorded tool returns. Live command output requires the optional relay.
 
 ### Tokens · Which turn used those tokens?
 
-Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing.
+Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing.Return to a recent chat to resume counting from an in-memory checkpoint when available.
 
 ### Network health · Is Codex still responding?
 
@@ -31,7 +31,7 @@ Check 30 minutes of response history and see how much evidence supports the scor
 
 **Let Codex work. Stay in control.**
 
-Apple Silicon · macOS 14+ · Xcode Command Line Tools. Review the source and double-click **Install.command**.
+**Before you try it** · Opening long chats can use substantial memory. Short chats can still show CPU spikes. The app displays 1.8.1 (build 46). Upgrade from source using your existing signer and app path.
 
 ## First installation
 
@@ -72,7 +72,9 @@ Disable any Codex hooks that point into the app. Run `bash uninstall.sh` with th
 
 Start with a local Codex conversation. No SSH account, Docker, proxy, Git hosting account or hook is required. Open Flow and click the ring in the footer. Recent recorded responses and stream interruptions provide an estimate. After five minutes without evidence, a dash replaces the score. Click the large ring for the breakdown. Coverage is the share of available scoring weights, not a success rate. A session alone covers 70%. Remote chats use their own records only.
 
-On the Mac, **Details** shows system connectivity and optional proxy inspection. Perch reads a user-owned Clash Verge socket while the panel is open. You can disable it or provide your own Mihomo Unix socket under **Configure**. Choose a group if automatic detection is ambiguous. Perch never changes nodes. Use only a trusted controller. Other clients work in session-only mode. No TCP controller, password or subscription is needed.
+On the Mac, **Details** shows system connectivity and optional proxy inspection. Perch reads a user-owned Clash Verge socket while the panel is open. You can disable it or provide your own Mihomo Unix socket under **Configure**. Choose a group if automatic detection is ambiguous. Inspection alone does not change nodes. Use only a trusted controller. Other clients work in session-only mode. No TCP controller, password or subscription is needed.
+
+**Automatic route recovery is off by default.** On the Mac, it can switch a dedicated Codex group and return to its primary route only with a compatible Mihomo setup and verified process rules. Other configurations and SSH sessions support monitoring only. [Requirements](docs/decisions/0011-network.md)
 
 ## Reading the usage numbers
 
@@ -129,6 +131,8 @@ The number beside the bird shows the lowest remaining percentage across the usag
 ## Live output is optional
 
 **Review the approval behavior first.** The [local relay](Sources/relay.py) and [remote bridge](Sources/bridge.py) return `permissionDecision: allow` when rewriting eligible Bash commands. This can skip approval prompts and change shell behavior or buffering. Leave hooks disabled if you rely on those prompts.
+
+After updating the optional SSH relay, noninteractive Bash commands in the configured workspace may be wrapped and return allow during the first 60 seconds of a new chat, even without a listener. This can change approvals. The relay keeps the last 64 KiB in memory for up to 30 seconds while connecting. Completed commands rely on session history.
 
 - **Local.** In the execution log menu, enable project live tracking. This edits the project's `.codex/hooks.json`. Review the hook in Codex before trusting it, then open a fresh conversation. Existing sessions may keep their previous hook configuration. Remove project tracking from the same menu before moving or deleting Perch.
 - **Remote.** The SSH connection supports file access and recorded activity. Live output additionally requires a separately installed and trusted hook on the host. The optional installer in `bridge.py` edits the remote user's `~/.codex/hooks.json`. Changing the workspace does not migrate existing hooks.

@@ -2,6 +2,52 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
+## 1.8.1-rc.1 · Source prerelease
+
+Since 1.4.2, Flow brings skills, MCP calls, subtasks and test results into one overview. Developer mode retains the full timeline. Local and SSH chats can reuse in-memory token counts. Network recovery requires separate setup and is off by default.
+
+Extract the tagged source, inspect it and run Install.command. The app reports 1.8.1 (build 46). This release has no notarized binary. Keep your existing path and signing identity when upgrading.
+
+**Known limitations** · Short local chats can still show periodic CPU spikes. Opening a long thread can use substantial memory. Background sampling continues while the sidebar is hidden. Feedback on switching delays, test retries and idle power use is welcome.
+
+### Long chat performance
+
+Skip inline image data when decoding large Token records locally and over SSH. Wait for the active chat before reading local history in automatic mode. In an idle local Flow, check the chat file before refreshing Git and the session list. Other named chats catch up when selected. Updates to those lists may take about ten seconds while Flow is open.
+
+## 1.8.0 · Faster session switching and background efficiency
+
+Resume token estimates on local and SSH chats from bounded in-memory checkpoints. Reuse recent activity, update live output on relay writes and slow background polling. Network monitoring keeps its own schedule.
+
+## 1.7.1 · Flow results and recent activity
+
+Follow test retries through cleanup commands. See requested skills, per-operation MCP counts and recent steps with live output. Flow recognizes simple environment assignments and absolute test runner paths.
+
+## 1.7.0 · First-turn tracking and Flow overview
+
+Flow groups skills, tool calls, subtasks and test outcomes above expandable steps. Developer mode keeps the detailed timeline. Long histories show a sync state while loading.
+
+## 1.6.1 · Chat matching and execution errors
+
+- Look up the selected SSH chat by ID within its workspace. Show lookup failures, keep retrying with backoff and offer a manual retry.
+- Flow flags a missing Codex execution host as a failed tool call. Open the alert to see the original error.
+
+## 1.6.0 · Flow at a glance
+
+- See the latest skill, MCP operation and subtask for the turn. Open a row for evidence or use the menu for more items. Collapse the summary for more space.
+- Show up to three recent cases from recognized Swift and verbose Python unittest output. Retry labels require a matching failure. Local and SSH views share the same rules. Developer mode remains available.
+
+## 1.5.0 · Opt-in Codex route recovery
+
+- After repeated local transport errors, verify the affected route and try US backups first. Only a verified, process-scoped Perch Codex selector can change. Shared groups and SSH are excluded. A healthy primary is checked twice before returning to the original policy.
+
+## 1.4.4 · Background network monitoring
+
+- Monitor the selected session while the sidebar is hidden or the Mac is locked and awake. View up to 24 hours of in-memory interruption counts. Optional anonymous HTTPS checks run only after local stream interruptions.
+
+## 1.4.3 · Keep Flow attached during live tests
+
+- Live tests show temporary progress and preserve the selected chat. Network health follows the session independently of Token analysis, shows recent stream retries and separates desktop push interruptions from model errors. Route latency stays visible while waiting for activity. Local helpers fall back to Command Line Tools Python.
+
 ## 1.4.2 · Usage refresh recovery
 
 - Retry temporary failures after 10, 30 and 60 seconds. Automatic mode also refreshes when the Mac reconnects. The usage popover has a refresh button and keeps the last successful reading during outages.

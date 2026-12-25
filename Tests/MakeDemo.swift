@@ -1,15 +1,13 @@
-// Run after bash Tests/render-activity.sh --tokens. All data comes from RenderTokens.swift.
+// Run after bash Tests/render-activity.sh --tokens. Also run the standard render-activity suite. Both use synthetic data.
 import AppKit
 import ImageIO
 
 let frames = [
- ("search-results","Which ones failed?","Four commands returned nonzero codes. Two searches found nothing. Flow takes you straight to the invalid pattern and the failed command.","哪两条需要排查？","四条命令都返回了非零退出码。两条搜索只是没找到内容。点失败摘要，直接查看正则错误和另一条失败命令。"),
- ("fusion","Follow the retry","A test failed. Codex is trying again. See the current test number and open the earlier failure from Flow.","复测到哪一步了？","上次测试失败后，Codex 正在复测。顶部显示当前测试序号，点提示就能回看上次失败。"),
- ("tools-open","Tools on demand","Open the grid for files, Git, search, Docker and the terminal. Hide it to give the timeline more room.","工具随用随开","点开右上角的工具栏，查看文件、Git、搜索、Docker 和终端。收起后，把空间留给时间线。"),
- ("tokens","Trace the work","See the skill, seven GitHub calls and one subtask behind a passing test run. Open a group to inspect individual calls.","看懂执行过程","12 项测试已通过。沿时间线查看使用的技能、7 次 GitHub 调用和 1 个子任务，展开分组核对每次调用。"),
- ("cycle","Check your quota","Open the footer to see how much of the week remains. Review recorded usage on this Mac by model.","查看剩余额度","从底栏打开用量面板，看本周还剩多少额度，以及这台 Mac 上各模型的用量记录。"),
- ("token-detail","Compare a turn","Codex reports a 90% cache hit rate. Perch estimates 84% from the visible inputs. Open the gap for a breakdown.","对照两组数据","第 2 轮的缓存命中率，Codex 记录为 90%，Perch 按可见输入估算为 84%。点击差值查看分析。"),
- ("cache-gap","Find the gap","Turn 2 had the largest effect on the session estimate. Its first request came after a 16-hour gap. Select the row to inspect it.","找到偏差来源","第 2 轮对会话偏差的影响最大。这轮的首个请求与上次相隔超过 16 小时。点击该行查看详情。")
+ ("multi-flow","Watch the retry","Test 8 of 12 is running. The timeout case passed on retry. See which skills Codex read, which GitHub checks it ran and what the agent finished.","复测到哪一步了？","12 项测试跑到第 8 项，超时用例复测通过。同一屏看清 Codex 读了哪些技能、查了几次 GitHub，以及子任务是否完成。"),
+ ("tools-open","Open the toolbox","Check the diff, open a terminal or inspect a container. Fold the tools away to keep the test output in view.","就在侧栏里改","展开工具栏，查看 Git 差异、打开终端或检查容器。收起工具栏，继续看测试输出。"),
+ ("developer","Trace a command","Switch to Developer mode. Expand a tool call to inspect its inputs, the shell command and the recorded result.","展开一次调用","切到开发者模式，沿着工具调用找到实际执行的命令，查看输入和记录下来的结果。"),
+ ("tokens","Review the turn","All 12 tests passed. Compare the recorded token count with the local estimate before opening individual steps.","看这一轮的结果","12 项测试全部通过。先对照这一轮的官方 Token 记录和本地估算，再展开具体步骤。"),
+ ("cache-gap","Find the gap","Turn 2 explains most of the difference. Select it to compare the recorded cache hit rate with the estimate from visible context.","找到偏差来源","第 2 轮对会话偏差的影响最大。选中这一轮，对照记录中的缓存命中率和基于可见上下文的估算。")
 ]
 for lang in ["en","zh-Hans"] {
  let zh = lang != "en"
@@ -31,8 +29,8 @@ for lang in ["en","zh-Hans"] {
    (s as NSString).draw(with:NSRect(x:38,y:top-174,width:345,height:174),options:.usesLineFragmentOrigin,attributes:attrs)
   }
   NSImage(contentsOfFile:"Assets/Perch.png")!.draw(in:NSRect(x:32,y:455,width:72,height:72))
-  label("Perch   /   1.2.1",439,17,.semibold,accent)
-  label(zh ? f.3:f.1,371,32,.bold,ink)
+  label("Perch   /   1.8.1-rc.1",439,17,.semibold,accent)
+  label(zh ? f.3:f.1,371,30,.bold,ink)
   label(zh ? f.4:f.2,310,18,.regular,ink)
   label((zh ? "模拟演示":"Simulated demo")+"     ·     0"+String(i+1)+" / 0"+String(frames.count),102,14,.medium,accent)
   for n in frames.indices {

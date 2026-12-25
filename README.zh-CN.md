@@ -3,15 +3,15 @@
 <p align="center"><strong>开发所需，就在 Codex 身旁。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a></p>
 
-**Perch 1.4.2** 是跟随 Codex 本机和 SSH 对话的 macOS 原生侧栏。可以就地编辑文件、追踪工具调用、分析 Token 用量，并查看网络健康与账号额度。
+**Perch 1.8.1-rc.1 · 源码预发布**　给 Codex 配一个 macOS 原生侧栏。切换本机与 SSH 对话时，项目和工作流一起切换。看看哪项测试又失败了、谁在处理，顺手改配置、查差异，再对照本轮 Token 用量。
 
-[下载源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.4.2.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[下载预发布源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.1-rc.1.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="880" alt="Orbit · 轻量 IDE / 工作流监控 / Token 分析 / 网络 / 额度"></p>
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Orbit · 复测、工具栏、开发者模式和 Token 对比"></p>
 
-*Orbit 模拟演示。界面与数据仅作示意。*
+*Perch 实际界面，使用虚构的 Orbit 测试数据。*
 
 ### 轻量 IDE · 顺手改一行配置
 
@@ -19,11 +19,11 @@ Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
 
 ### 工作流监控 · 看清这次修复有没有生效
 
-沿着时间线展开技能、MCP 和子任务，查看工具输入和记录到的回传。固定一条输出时，顶部仍显示新进度。实时命令输出需另配转发脚本。
+Flow 把技能、MCP 查询、子任务和测试结果放在一起。点开失败项定位原始记录，切到开发者模式查看调用参数与工具回传。实时命令输出需另配转发脚本。
 
 ### Token 分析 · 哪一轮用掉了这些 Token？
 
-从会话总量下钻到单轮，对照 Codex 记录和本地估算。按缓存偏差定位值得检查的轮次。估算只参考可见输入，不能用作账单。
+从会话总量下钻到单轮，对照 Codex 记录和本地估算。按缓存偏差定位值得检查的轮次。估算只参考可见输入，不能用作账单。 切回近期会话时，可从内存中的上次进度继续统计。
 
 ### 网络健康 · 回复还在继续吗？
 
@@ -31,7 +31,7 @@ Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
 
 **让 Codex 工作，让你掌控全局。**
 
-Apple 芯片 · macOS 14+ · Xcode 命令行工具。检查源码后双击 **Install.command**。
+**试用须知**　首次载入长对话可能占用较多内存，短对话仍可能出现 CPU 峰值。应用内显示 1.8.1（构建 46）。请使用下方源码安装步骤升级，保留原签名与路径。
 
 ## 首次安装
 
@@ -72,7 +72,9 @@ bash install.sh --app "$HOME/Tools/Perch.app"
 
 直接打开本机 Codex 对话即可，无需配置 SSH、Docker、代理、代码托管账号或 Hook。在活动页点击底栏圆环。指数根据近期回复和连接中断记录估算，五分钟没有证据则显示「—」。点击大圆环查看明细。覆盖率表示可用评分项的权重占比，仅会话数据覆盖 70%，并非请求成功率。开发机只采用对应的远程会话记录。
 
-本机「详情」显示系统联网状态。打开面板时，Perch 可读取当前用户的 Clash Verge 套接字。可关闭代理读取，或在「设置」填写自己的 Mihomo Unix 套接字绝对路径。识别到多个策略组时可手动指定观察对象，不会切换节点。请仅连接可信控制器。其他客户端可使用仅会话模式，无需提供端口、密码或订阅。
+本机「详情」显示系统联网状态。打开面板时，Perch 可读取当前用户的 Clash Verge 套接字。可关闭代理读取，或在「设置」填写自己的 Mihomo Unix 套接字绝对路径。识别到多个策略组时可手动指定观察对象，仅查看不会切换节点。请仅连接可信控制器。其他客户端可使用仅会话模式，无需提供端口、密码或订阅。
+
+**可选的自动恢复默认关闭。** 仅在本机、兼容的 Mihomo 配置且专属进程规则通过验证时，Perch 才会尝试切换 Codex 专属组并恢复主线路。普通代理配置和 SSH 会话只提供监测。[配置条件](docs/decisions/0011-network.md)
 
 ## 如何理解用量
 
@@ -129,6 +131,8 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 ## 按需开启实时输出
 
 **请先了解命令审批的变化。** [本机转发脚本](Sources/relay.py)和[远程桥接脚本](Sources/bridge.py)改写符合条件的 Bash 命令时会返回 `permissionDecision: allow`，可能跳过原有审批提示，也可能改变 Shell 行为和输出缓冲。如果你依赖逐条审批，请保持关闭。
+
+更新可选的 SSH 转发脚本后，在配置目录中新建对话的前 60 秒，即便侧栏尚未连接，非交互 Bash 也可能被包装并返回 allow，影响审批。命令启动后最多等待 30 秒接入，仅在进程内存中保留最近 64 KiB 输出。命令结束后依赖会话记录。
 
 - **本机。** 在执行日志的「…」菜单中选择「启用项目实时追踪」。这会修改项目的 `.codex/hooks.json`。在 Codex 中审核并信任 Hook 后，新开一个对话进行验证。原有会话可能继续使用旧配置。移动或删除应用前，请在同一菜单选择「移除项目实时追踪」。
 - **开发机。** SSH 连接可用于访问文件和读取已有记录。实时输出还需要在开发机单独安装并信任对应的 Hook。`bridge.py` 的可选安装程序会修改远程用户的 `~/.codex/hooks.json`。更换工作区不会自动迁移已安装的 Hook。
