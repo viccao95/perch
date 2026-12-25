@@ -16,10 +16,10 @@ class InstallTests(unittest.TestCase):
         self.marker = self.app / "unrelated"
         self.marker.write_text("keep")
 
-    def run_script(self, name, *args):
+    def run_script(self, name, *args, timeout=10):
         result = subprocess.run(["bash", name+".sh", "--app", self.app, *args],
                                 cwd=ROOT, env=dict(os.environ, HOME=str(self.home)),
-                                input="", capture_output=True, text=True, timeout=10)
+                                input="", capture_output=True, text=True, timeout=timeout)
         self.assertEqual(self.marker.read_text(), "keep")
         self.assertNotEqual(result.returncode, 0)
         return result.stderr
@@ -47,8 +47,10 @@ class InstallTests(unittest.TestCase):
 
     def test_missing_target_does_not_create_a_key_without_consent(self):
         self.app = self.home / "Perch.app"
-        self.assertIn("Cancelled", self.run_script("install"))
+        # A clean runner must type-check SwiftUI before the consent prompt.
+        self.assertIn("Cancelled", self.run_script("install", timeout=180))
         self.assertFalse(self.app.exists())
+        self.assertFalse((self.home / "Library/Application Support/Perch/signing-id").exists())
 
     def test_initializer_requires_consent_even_when_invoked_directly(self):
         result = subprocess.run(["bash", "Scripts/init-signing.sh", str(self.home/"absent")],
