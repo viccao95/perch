@@ -3,11 +3,13 @@ private extension CodexHealth {
  var value:String {score.map(String.init) ?? "—"}
  var tint:Color {
   if offline {return .red}
+  if readFailed {return .orange}
   guard let score else{return .secondary}
   return score>=80 ? Color(red:0.02,green:0.66,blue:0.45):score>=60 ? .orange:.red
  }
  var title:String {
   if offline {return tr("本机离线","Mac offline")}
+  if readFailed {return tr("会话读取失败","Session read failed")}
   guard let score else{return tr("等待会话活动","Waiting for activity")}
   if interrupted {return tr("记录到连接中断","Interruption recorded")}
   if latency==0 {return tr("线路有风险","Route at risk")}
@@ -16,6 +18,7 @@ private extension CodexHealth {
  }
  var note:String {
   if offline {return tr("请检查系统网络连接","Check your Mac connection")}
+  if readFailed {return tr("请检查会话或 SSH 连接","Check the session or SSH connection")}
   if score==nil {return tr("近 5 分钟缺少会话证据","No recent session evidence")}
   if interrupted {return tr("等待新回复，避免重复发送","Wait before resending")}
   if latency==0 {return tr("节点检测失败，留意新请求","Node check failed")}
@@ -40,11 +43,198 @@ private struct HealthRing:View {
  }
 }
 
+// Owned by the application, independent of the panel's visibility.
+final class HealthMonitor:ObservableObject {
+ @Published private(set) var signals:SessionSignals?
+ @Published private(set) var interval:Int?
+ @Published private(set) var probeResult:Bool?
+ @Published private(set) var sampledAt:Date?
+ private var history=[String:HealthHistory]()
+ private var key=""
+ private var locked=false
+ private var input:FileHandle?
+ private var reader:Task<Void,Never>?
+ private var probe:Task<Void,Never>?
+ private var lastRead=0,lastProbe=0,lastStat=0
+ private weak var model:Model?
+ var incidents:Int {history[key]?.incidents ?? 0}
+ func start(_ owner:Model) {
+  model=owner
+  UserDefaults.standard.register(defaults:["perch.network.inspect":true,"perch.network.enabled":true,"perch.network.locked":true,"perch.network.probe":true])
+  for (name,state) in [("com.apple.screenIsLocked",true),("com.apple.screenIsUnlocked",false)] {
+   DistributedNotificationCenter.default().addObserver(forName:.init(name),object:nil,queue:.main){[weak self] _ in
+    self?.locked=state;self?.lastRead=0;self?.tick()
+   }
+  }
+  NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in
+   self?.lastRead=0;self?.tick()
+  }
+  owner.dev.healthUpdate={ [weak self] id,value in
+   guard let self,self.key=="ssh/"+id,self.interval != nil else{return}
+   self.receive(value)
+  }
+  Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self] _ in self?.tick()}
+  tick()
+ }
+ private func receive(_ value:SessionSignals) {
+  let now=Date()
+  history[key,default:HealthHistory()].add(value.minutes,now:Int(now.timeIntervalSince1970))
+  signals=value
+  sampledAt=now
+ }
+ @Published private(set) var recoveryNote=""
+ private var working=false,armedAt=0.0,checkAfter=0.0
+ private var lease:RecoveryLease?=UserDefaults.standard.data(forKey:"perch.recovery.lease").flatMap{try? JSONDecoder().decode(RecoveryLease.self,from:$0)}
+ private var switchedKey="",confirmed=0.0
+ private func recoveryTick(remote:Bool,online:Bool){
+  let prefs=UserDefaults.standard,now=Date().timeIntervalSince1970
+  let enabled=prefs.bool(forKey:"perch.recovery.enabled") && prefs.bool(forKey:"perch.network.enabled") &&
+   prefs.bool(forKey:"perch.network.inspect") && prefs.bool(forKey:"perch.network.probe") &&
+   (prefs.string(forKey:"perch.network.socket") ?? "").isEmpty
+  if !enabled {armedAt=0}
+  guard !remote,online,!working,interval != nil || !enabled else{return}
+  let held=lease
+  if let held {
+   if key==switchedKey,confirmed==0,let reply=signals?.minutes.map(\.reply).max(),reply>held.started {
+    confirmed=reply
+    recoveryNote=tr("已收到新响应 · ","Response received · ")+held.node
+   }
+   guard held.shouldReturn(now:now,enabled:enabled,reply:confirmed),now>=checkAfter else{return}
+  } else {
+   guard enabled else{return}
+   if armedAt==0 {armedAt=now;checkAfter=0;recoveryNote=""}
+   guard now>=checkAfter,canSwitch(now) else{return}
+  }
+  working=true
+  recoveryNote=tr("核对专用线路…","Checking dedicated route…")
+  let chat=key
+  DispatchQueue.global(qos:.utility).async {
+   let api=try? Mihomo("")
+   let conditions=RecoveryRoute.paths.map{"ProcessPath,"+$0}
+   let result=api?.recover(lease:held,forceReturn:!enabled,conditions:conditions){
+    DispatchQueue.main.sync {
+     guard self.model?.page != 4,self.model?.quota.path.available==true,self.lease==held else{return false}
+     if held != nil {return self.interval != nil || !enabled}
+     return UserDefaults.standard.bool(forKey:"perch.recovery.enabled") && self.key==chat && self.interval != nil && self.armedAt>0 && self.canSwitch(Date().timeIntervalSince1970)
+    }
+   } ?? .unavailable
+   DispatchQueue.main.async {
+    let prefs=UserDefaults.standard
+    let stamp=Date().timeIntervalSince1970
+    self.working=false;self.checkAfter=stamp+60
+    switch result {
+    case .switched(let node):
+     self.lease=RecoveryLease(node:node,started:stamp)
+     self.switchedKey=chat;self.confirmed=0;self.lastRead=0
+     prefs.set(stamp,forKey:"perch.recovery.last")
+     self.recoveryNote=tr("已切换，等待会话响应 · ","Switched, awaiting response · ")+node
+    case .restored:
+     self.lease=nil;self.armedAt=stamp
+     self.recoveryNote=tr("已恢复原策略","Original policy restored")
+    case .manual:
+     self.lease=nil
+     self.recoveryNote=tr("保留手动选择","Keeping manual selection")
+    case .waiting:self.recoveryNote=tr("主线未稳定，保留备用","Waiting for primary to stabilize")
+    case .unchanged:self.recoveryNote=tr("未确认备用更好，未切换","No verified improvement")
+    case .unavailable:self.recoveryNote=tr("专属规则或控制器未验证","Dedicated rules or controller unverified")
+    }
+    if let held=self.lease {prefs.set(try? JSONEncoder().encode(held),forKey:"perch.recovery.lease")}
+    else {prefs.removeObject(forKey:"perch.recovery.lease")}
+   }
+  }
+ }
+ private func canSwitch(_ now:Double)->Bool {
+  guard let signals,signals.active==true,signals.failed != true,let time=sampledAt,
+        now-time.timeIntervalSince1970<16 else{return false}
+  return RecoveryGate.ready(signals.transport ?? [],now:now,remote:false,online:true,after:armedAt,last:UserDefaults.standard.double(forKey:"perch.recovery.last"))
+ }
+ private func tick(){
+  guard let m=model else{return}
+  let remote=m.page==4
+  let file=remote ? nil:m.session ?? m.feed?.url
+  let id=remote ? m.dev.chosen?.id:file.map{String($0.deletingPathExtension().lastPathComponent.suffix(36))}
+  let source=id.map{(remote ? "ssh/":"mac/")+$0} ?? ""
+  let prefs=UserDefaults.standard,now=Int(Date().timeIntervalSince1970)
+  let active=remote ? m.dev.progress.phase == .active : (signals?.active ?? (m.feed?.progress.phase == .active))
+  let seconds=Sampling.interval(locked:locked,active:active,enabled:prefs.bool(forKey:"perch.network.enabled"),background:prefs.bool(forKey:"perch.network.locked"))
+  if source != key || (seconds==nil) != (interval==nil) {
+   reader?.cancel();reader=nil;input=nil;probe?.cancel();probe=nil
+   signals=nil;sampledAt=nil;probeResult=nil;lastRead=0;key=source;armedAt=0
+   if history.count>=32,history[key]==nil,let oldest=history.min(by:{$0.value.updated<$1.value.updated}) {history.removeValue(forKey:oldest.key)}
+  }
+  if interval != seconds {interval=seconds}
+  recoveryTick(remote:remote,online:m.quota.path.available==true)
+  guard let seconds,let id,UUID(uuidString:id) != nil else{return}
+  if !remote,reader==nil,let script=Bundle.main.path(forResource:"bridge",ofType:"py") {
+   reader=Task { @MainActor in await self.readLocal(script,id) }
+  }
+  let h=history[key]
+  let retry = prefs.bool(forKey:"perch.network.probe") && signals?.failed==false &&
+   h?.probeDue(now:now,remote:remote)==true
+  if !retry {probe?.cancel();probe=nil}
+  if !remote && !active && now-lastStat >= (locked ? 10:5),let file {
+   lastStat=now
+   if let date=try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+      date.timeIntervalSince1970>Double(lastRead) {lastRead=0}
+  }
+  if now-lastRead >= (retry ? min(seconds,15):seconds) || now<lastRead {
+   if let writer=remote ? m.dev.healthInput:input {
+    do {try writer.write(contentsOf:Data([1]));lastRead=now}
+    catch {receive(SessionSignals(failed:true))}
+   }
+  }
+  guard retry,probe==nil,h?.probeDue(now:now,last:lastProbe,remote:remote)==true,m.quota.path.available != false else{return}
+  lastProbe=now
+  probe=Task { @MainActor in
+   let ok=await HTTPSCheck.check()
+   guard !Task.isCancelled else{return}
+   self.probe=nil;self.probeResult=ok
+   if ok {self.history[self.key]?.answered(at:Double(now));self.lastRead=0}
+  }
+ }
+ @MainActor private func readLocal(_ script:String,_ id:String) async {
+  while !Task.isCancelled {
+   let process=Process(),pipe=Pipe(),request=Pipe()
+   TokenPython.configure(process,arguments:[script,"--health",id])
+   process.standardInput=request;process.standardOutput=pipe;process.standardError=FileHandle.nullDevice
+   let writer=request.fileHandleForWriting
+   _=fcntl(writer.fileDescriptor,F_SETNOSIGPIPE,1)
+   do {
+    try process.run()
+    input=writer;lastRead=0
+    try await withTaskCancellationHandler {
+     for try await line in pipe.fileHandleForReading.bytes.lines {
+      guard !Task.isCancelled else{break}
+      receive(try JSONDecoder().decode(SessionSignals.self,from:Data(line.utf8)))
+     }
+    } onCancel:{try? writer.close()}
+   }catch{}
+   try? writer.close()
+   guard !Task.isCancelled else{return}
+   input=nil;receive(SessionSignals(failed:true))
+   do {try await Task.sleep(for:.seconds(10))}catch{return}
+  }
+ }
+}
+
+private final class HTTPSCheck:NSObject,URLSessionTaskDelegate {
+ func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void){completionHandler(nil)}
+ static func check() async -> Bool {
+  let config=URLSessionConfiguration.ephemeral
+  config.httpCookieStorage=nil;config.urlCredentialStorage=nil;config.urlCache=nil
+  config.timeoutIntervalForResource=6
+  let session=URLSession(configuration:config,delegate:HTTPSCheck(),delegateQueue:nil)
+  defer{session.invalidateAndCancel()}
+  var request=URLRequest(url:URL(string:"https://chatgpt.com/")!)
+  request.httpMethod="HEAD"
+  return (try? await session.data(for:request).1) is HTTPURLResponse
+ }
+}
+
 struct NetworkButton:View {
  @EnvironmentObject var model:Model
- let events:[HealthMinute]
+ @ObservedObject var monitor:HealthMonitor
  let remote:Bool
- let inFlow:Bool
  @ObservedObject var path:MacPath
  @AppStorage("perch.network.group") private var group=""
  @AppStorage("perch.network.socket") private var socket=""
@@ -56,12 +246,13 @@ struct NetworkButton:View {
  @State private var change:String?
  @State private var now=Int(Date().timeIntervalSince1970)
  var body:some View {
-  let health=CodexHealth(events:events,remote:remote,sample:inspect ? sample:nil,now:now,offline:path.available==false)
+  let signals=monitor.signals
+  let health=CodexHealth(events:signals?.minutes ?? [],remote:remote,sample:inspect ? sample:nil,now:now,offline:path.available==false,readFailed:signals?.failed==true)
   let label=tr("Codex 网络健康","Codex network")+" · "+health.value+" · "+health.title
   Button{open.toggle()}label:{HealthRing(health:health,mini:true)}
    .fixedSize().help(label).accessibilityLabel(label).accessibilityIdentifier("perch.network")
    .popover(isPresented:$open){
-    HealthCard(health:health,remote:remote,inFlow:inFlow,sample:sample,ledger:ledger,change:change,failed:failed,available:path.available)
+    HealthCard(health:health,remote:remote,signals:signals,sample:sample,ledger:ledger,change:change,failed:failed,available:path.available,interval:monitor.interval,incidents:monitor.incidents,checked:monitor.sampledAt,reachable:monitor.probeResult,recoveryNote:monitor.recoveryNote)
    }
    .task {
     if model.showNetwork {
@@ -98,17 +289,27 @@ struct NetworkButton:View {
 struct HealthCard:View {
  let health:CodexHealth
  let remote:Bool
- var inFlow=true
+ var signals:SessionSignals?
  var sample:NetworkSnapshot?
  var ledger=NetworkLedger()
  var change:String?
  var failed=false
  var available:Bool?
+ var interval:Int?
+ var incidents=0
+ var checked:Date?
+ var reachable:Bool?
+ var recoveryNote=""
+ @AppStorage("perch.recovery.enabled") private var automatic=false
+ @State private var dedicated:Bool?
+ @AppStorage("perch.network.enabled") private var enabled=true
+ @AppStorage("perch.network.locked") private var background=true
+ @AppStorage("perch.network.probe") private var probe=true
  @AppStorage("perch.network.group") private var group=""
  @AppStorage("perch.network.socket") private var socket=""
  @AppStorage("perch.network.inspect") private var inspect=true
  @State private var breakdown=false
- @State private var details=false
+ @State var details=false
  @State private var editing=false
  @State private var draft=""
 
@@ -131,12 +332,23 @@ struct HealthCard:View {
      .accessibilityLabel(tr("健康指数","Health score")+" "+health.value)
      .help(tr("查看评分依据","Score breakdown"))
     VStack(alignment:.leading,spacing:4){
-     Text(health.title).font(.system(size:17,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-     Text(inFlow ? health.note:tr("打开活动页查看会话评分","Open Flow for a score")).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+     Text(enabled ? health.title:tr("监测已暂停","Monitoring paused")).font(.system(size:17,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+     Text(enabled ? health.note:tr("在详情中开启持续监测","Enable monitoring in Details")).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
      Text(health.score==nil ? tr("暂不评分","Not scored"):tr("估算 · 覆盖 \(health.coverage)%","Estimate · \(health.coverage)% coverage"))
       .font(.system(size:11)).foregroundStyle(.secondary)
     }
     Spacer(minLength:0)
+   }
+   if !remote,let closed=signals?.closed {
+    let restored=(signals?.opened ?? 0)>closed
+    let time=Date(timeIntervalSince1970:closed).formatted(date:.omitted,time:.standard)
+    HStack {
+     Image(systemName:"bell.badge")
+     Text(restored ? tr("桌面推送已恢复","Desktop push recovered"):tr("桌面推送中断","Desktop push interrupted"))
+     Spacer()
+     Text(time).monospacedDigit()
+    }.foregroundStyle(restored ? Color.secondary:.orange)
+     .help(tr("独立于模型连接，不计入评分。时间为断开时刻。","Time of disconnect. Desktop notifications do not affect the model score."))
    }
    if breakdown {reasons}
    VStack(spacing:7) {
@@ -162,6 +374,40 @@ struct HealthCard:View {
     }.contentShape(Rectangle())
    }.accessibilityIdentifier("perch.network.details")
    if details {
+    VStack(alignment:.leading,spacing:7){
+     Toggle(tr("持续监测","Continuous monitoring"),isOn:$enabled)
+     if enabled {
+      Toggle(tr("锁屏时继续","Continue while locked"),isOn:$background)
+      if !remote {
+       Toggle(tr("异常时探测 HTTPS","Check HTTPS on interruption"),isOn:$probe)
+        .help(tr("仅向 chatgpt.com 发送匿名 HEAD 请求。不调用模型或切换节点。","Anonymous HEAD to chatgpt.com only. No model calls or route changes."))
+       if probe,let reachable {
+        LabeledContent(tr("上次 HTTPS 探测","Last HTTPS check"),value:reachable ? tr("收到响应","Responded"):tr("无响应","No response"))
+       }
+      }
+      if !remote && (automatic || (probe && inspect && socket.isEmpty)) {
+       Toggle(tr("Codex 自动切线","Codex auto-switch"),isOn:$automatic)
+        .disabled(!automatic && dedicated != true)
+        .accessibilityIdentifier("perch.network.recover")
+        .task {
+         guard checked != nil,inspect,socket.isEmpty else{return}
+         dedicated=await Task.detached(priority:.utility){
+          (try? Mihomo("").route(conditions:RecoveryRoute.paths.map{"ProcessPath,"+$0})) != nil
+         }.value
+        }
+       Text(!recoveryNote.isEmpty ? recoveryNote:dedicated==true ? tr("仅限专属组 · 美国优先 · 冷却 5 分钟","Dedicated group only · US first · 5 min cooldown"):tr("尚未验证 Codex 专属分流，不切换共享线路。","Dedicated route unverified. Shared routes stay unchanged."))
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+      }
+      if let interval,let checked {
+       LabeledContent(tr("最近采样","Last sample"),value:checked.formatted(date:.omitted,time:.standard)+" · "+String(interval)+"s")
+      }
+      LabeledContent(tr("本会话中断 · 24 小时内","Interruptions · up to 24h"),value:String(incidents))
+       .help(tr("仅统计运行期间观察到的记录，退出应用后清除。","Observed for this chat while running. Cleared on quit."))
+     }
+    }.toggleStyle(.switch).controlSize(.small)
+    if let signals,!health.readFailed {
+     LabeledContent(tr("重试记录","Retry evidence"),value:signals.diagnostics ? tr("会话与诊断","Session + logs"):tr("仅会话","Session only"))
+    }
     if remote {if !breakdown {reasons}
      Text(tr("只使用开发机会话记录，不计入 Mac 线路。","Remote session evidence only. Mac routes are excluded.")).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
     } else {

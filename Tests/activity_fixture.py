@@ -68,6 +68,17 @@ def generate():
         if tail.poll() or b"PRIVATE_FIXTURE" in remote:
             raise ValueError("SSH replay leaked private fields or duplicated events")
         with log.open("a") as f:
+            def emit(pid, kind, **fields):
+                f.write(json.dumps(dict(type="response_item", timestamp="2026-01-01T01:00:00.000Z",
+                                        payload=dict(type=kind, call_id="test"+pid, **fields)))+"\n")
+            for pid in ("71", "72"):
+                emit(pid, "custom_tool_call", name="exec", input="text(await tools.exec_command({cmd:'echo demo'}))")
+                emit(pid, "custom_tool_call_output", output=[dict(text=json.dumps(dict(chunk_id=pid, session_id=int(pid), output=pid)))])
+            f.write(json.dumps(dict(type="event_msg", payload=dict(type="item_completed",
+                              item=dict(type="CommandExecution", id="completed", command="echo demo",
+                                        process_id="72", exit_code=0, aggregated_output="ok"))))+"\n")
+        (out / "dual.fixture").write_bytes(base64.b64decode(tail.poll()))
+        with log.open("a") as f:
             for event in ["task_started", "turn_failed"]:
                 f.write(json.dumps(dict(type="event_msg", timestamp="2026-01-01T00:00:00Z",
                                         payload=dict(type=event, turn_id="bad"))) + "\n")

@@ -10,6 +10,7 @@ struct RemoteNode:Codable,Identifiable {
  var id:String {name}
 }
 struct Packet:Decodable {
+ var health:SessionSignals?
  var activity:Data?
  var turn:String?,step:String?,label:String?,start:Double?
  var entry:Entry? {
@@ -18,7 +19,7 @@ struct Packet:Decodable {
   return Entry(id:id,time:t,cmd:cmd,output:output ?? "",cwd:cwd ?? "",status:code.map(String.init) ?? "LIVE",elapsed:String(format:"%.1fs",elapsed ?? 0),trace:Trace(turn:turn ?? "",title:turn.map{tr("对话轮次 · ","Turn · ")+String($0.suffix(6))} ?? "",step:step ?? "",label:ActivityMask.text(label ?? "")),started:start)
  }
  var rows:[ThreadInfo]?,items:[RemoteNode]?,rev:String?,text:String?,error:String?
- var ready:Bool?,id:String?,cmd:String?,output:String?,elapsed:Double?,code:Int?,cwd:String?
+ var more:Bool?,syncing:Bool?,ready:Bool?,id:String?,cmd:String?,output:String?,elapsed:Double?,code:Int?,cwd:String?
 }
 struct Problem:LocalizedError {
  let errorDescription:String?
@@ -102,6 +103,8 @@ final class Developer:ObservableObject {
  @Published var rows=[Packet]()
  @Published var history=[Entry]()
  @Published var progress=TurnProgress()
+ var healthInput:FileHandle?
+ var healthUpdate:((String,SessionSignals)->Void)?
  var timeline:[Entry] {
   Entry.mergeRelay(rows.compactMap{$0.entry},history:history)
  }
@@ -138,7 +141,7 @@ final class Developer:ObservableObject {
   epoch+=1
   rows.removeAll{$0.code==nil}
   if let p=watch,p.isRunning {p.terminate()}
-  watch=nil;stream=tr("监听已停止","Stopped listening")
+  watch=nil;healthInput=nil;stream=tr("监听已停止","Stopped listening")
  }
  func disconnect(){stop();chosen=nil;rows=[];history=[];progress=TurnProgress()}
  func listen(_ info:ThreadInfo){
@@ -148,8 +151,11 @@ final class Developer:ObservableObject {
   if chosen?.id != info.id {rows=[];history=[];progress=TurnProgress()}
   chosen=info;stream=tr("正在连接…","Connecting…")
   let ticket=epoch,p=SSH32.process("watch "+info.id+(info.cwd.isEmpty ? "":" activity")),out=Pipe()
-  p.standardInput=FileHandle.nullDevice;p.standardOutput=out;watch=p
-  do{try p.run()}catch{stream=tr("SSH 启动失败","Could not start SSH");return}
+  let healthPipe=Pipe()
+  p.standardInput=healthPipe;p.standardOutput=out;watch=p
+  healthInput=healthPipe.fileHandleForWriting
+  _=fcntl(healthPipe.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)
+  do{try p.run()}catch{watch=nil;healthInput=nil;healthUpdate?(info.id,SessionSignals(failed:true));stream=tr("SSH 启动失败","Could not start SSH");return}
   DispatchQueue.global(qos:.userInitiated).async {
    let log=Log()
    var data=Data()
@@ -159,13 +165,23 @@ final class Developer:ObservableObject {
     data.append(chunk)
     while let i=data.firstIndex(of:10){
      let line=data[..<i]
+     defer {data.removeSubrange(...i)}
      if let msg=try? JSONDecoder().decode(Packet.self,from:line){
       if let data=msg.activity {log.ingest(data)}
-      let snapshot=msg.activity == nil ? nil:(log.entries,log.progress)
+      // Ingest bounded batches in order. Publish only a caught-up snapshot.
+      if msg.more==true {continue}
+      let snapshot=msg.activity != nil || msg.more==false ? (log.entries,log.progress):nil
       DispatchQueue.main.async {
        guard self.epoch==ticket else{return}
-       if let snapshot {self.progress=snapshot.1;self.history=snapshot.0;return}
-       if msg.ready==true {self.stream=tr("已监听 · 等待命令","Listening · Waiting for commands")}
+       if let health=msg.health {self.healthUpdate?(info.id,health);return}
+       let loading=tr("正在同步历史…","Syncing history…")
+       let ready=tr("已监听 · 等待命令","Listening · Waiting for commands")
+       if let snapshot {
+        self.progress=snapshot.1;self.history=snapshot.0
+        if self.stream==loading {self.stream=ready}
+        return
+       }
+       if msg.ready==true {self.stream=msg.syncing==true ? loading:ready}
        if let error=msg.error {self.stream=error}
        if let id=msg.id {
         if let idx=self.rows.firstIndex(where:{$0.id==id}){self.rows[idx]=msg}
@@ -176,19 +192,16 @@ final class Developer:ObservableObject {
        }
       }
      }
-     data.removeSubrange(...i)
     }
    }
    p.waitUntilExit()
    DispatchQueue.main.async {
     guard self.epoch==ticket else{return}
-    self.watch=nil;self.rows.removeAll{$0.code==nil}
-    if !self.stream.contains(tr("已有","already")) {
-     self.stream=tr("SSH 已断开，5 秒后重试","SSH disconnected, retry in 5s")
-     DispatchQueue.main.asyncAfter(deadline:.now()+5){
-      guard self.epoch==ticket,self.watch==nil else{return}
-      self.listen(info)
-     }
+    self.watch=nil;self.healthInput=nil;self.healthUpdate?(info.id,SessionSignals(failed:true));self.rows.removeAll{$0.code==nil}
+    self.stream=tr("SSH 已断开，5 秒后重试","SSH disconnected, retry in 5s")
+    DispatchQueue.main.asyncAfter(deadline:.now()+5){
+     guard self.epoch==ticket,self.watch==nil else{return}
+     self.listen(info)
     }
    }
   }
@@ -298,10 +311,6 @@ enum DesktopRoute:Equatable {
  }
 }
 extension Model {
- func startFollowing(){
-  Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] _ in self?.pollRoute()}
-  pollRoute()
- }
  func pollRoute(){
   guard autoProject else{return}
   guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty else{
@@ -329,7 +338,7 @@ extension Model {
      return
     }
     self.misses=0
-    if self.currentRoute != r || (self.nextRetry != nil && self.nextRetry! <= Date() && self.dev.match==tr("索引更新中","Updating index")) {self.applyRoute(r)}
+    if self.currentRoute != r || (self.nextRetry.map{$0 <= Date()} ?? false) {self.applyRoute(r)}
    }
   }
  }
@@ -355,33 +364,43 @@ extension Model {
   nextRetry=nil
   dev.disconnect()
   session=nil;live=[];feeds=[]
-  func unavailable(){
-   self.retries+=1
-   if self.retries<=3 {self.dev.match=tr("索引更新中","Updating index");self.nextRetry=Date().addingTimeInterval(Double(self.retries)*1.5)}
-   else{self.dev.match=tr("未匹配 · 请手选","No match · Select manually")}
+  func unavailable(_ message:String){
+   self.retries=min(5,self.retries+1)
+   self.dev.match=message
+   self.nextRetry=Date().addingTimeInterval([1.5,3,6,15,30][self.retries-1])
   }
   switch r {
   case .unknown:
    dev.match=tr("待选择对话","Select a chat");return
   case .local(let id):
    automaticRemote=false
-   guard let rows=localIndex(id),rows.count==1,let (cwd,log)=rows.first else{unavailable();return}
+   guard let rows=localIndex(id),rows.count==1,let (cwd,log)=rows.first else{unavailable(tr("本机索引未找到此对话","Chat not found in the local index"));return}
    let sameRoot=active==cwd && page != 4
-   active=cwd;session=log;dev.match=tr("本机","Local")
+   retries=0;active=cwd;session=log;dev.match=tr("本机","Local")
    files=section != 2;page=section==2 ? 1:section==1 ? 0:3
    if !sameRoot {repos=[]};if extra==0 {refresh()};position()
   case .remote(let id):
+   guard UUID(uuidString:id) != nil else{return}
    dev.match=tr("匹配中","Matching");automaticRemote=true
-   if let f=dev.cachedSession(id){
+   if retries==0,let f=dev.cachedSession(id){
     dev.match=Workspace.hostName;attachProject(f,section:section);return
    }
-   dev.index{list in
-    guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject,self.dev.match==tr("匹配中","Matching") else{return}
-    guard let f=list?.first(where:{$0.id.lowercased()==id}) else{unavailable();return}
-    if self.dev.saving {self.currentRoute=nil;return}
-    self.dev.match=Workspace.hostName;self.automaticRemote=true
-    let current=self.page==4 ? self.dev.section:(self.page==1 ? 2:self.page==3 ? 0:1)
-    self.attachProject(f,section:current)
+   DispatchQueue.global(qos:.utility).async {
+    let rows=try? SSH32.request("index "+id).rows
+    DispatchQueue.main.async {
+     guard self.routeEpoch==ticket,self.currentRoute==r,self.autoProject else{return}
+     if self.dev.saving {self.currentRoute=nil;return}
+     guard let rows else{unavailable(tr("SSH 会话索引读取失败","Could not read the SSH chat index"));return}
+     guard rows.count==1,let f=rows.first,f.id.lowercased()==id else{
+      unavailable(tr("当前远程工作区未找到此对话","Chat not found in this SSH workspace"));return
+     }
+     self.retries=0
+     if !self.dev.sessions.isEmpty {
+      self.dev.sessions=[f]+self.dev.sessions.filter{$0.id != id}.prefix(299)
+     }
+     self.dev.match=Workspace.hostName
+     self.attachProject(f,section:section)
+    }
    }
   }
  }
@@ -416,7 +435,7 @@ struct DevPane:View {
     else if let s=d.chosen {Button(tr("重连","Reconnect")){d.listen(s)}}
    }.font(.caption).padding(.horizontal,10).padding(.bottom,6)
    Divider()
-   CommandTimeline(records:d.timeline,local:false,empty:tr("选择开发机对话查看活动。实时终端需信任远程 Hook。","Select a remote chat to view activity. Live terminal output requires a trusted hook."),progress:d.progress,tokenSource:d.watch == nil ? nil:d.chosen.map{.ssh($0.id)})
+   CommandTimeline(records:d.timeline,local:false,empty:d.chosen==nil ? tr("选择开发机对话查看活动","Select a remote chat"):d.stream,progress:d.progress,tokenSource:d.watch == nil ? nil:d.chosen.map{.ssh($0.id)})
     .id(d.chosen?.id ?? "")
   }
  }

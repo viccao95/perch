@@ -12,6 +12,24 @@ spec.loader.exec_module(bridge)
 
 
 class TimelineTests(unittest.TestCase):
+    def test_catch_up_before_publishing_old_live_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp).resolve()
+            log=home/'.codex/sessions/demo.jsonl'
+            log.parent.mkdir(parents=True)
+            with sqlite3.connect(home/'.codex/state_5.sqlite') as db:
+                db.execute('CREATE TABLE threads(id,archived,rollout_path,cwd)')
+                db.execute("INSERT INTO threads VALUES ('demo',0,?,?)",(str(log),str(home)))
+            with patch.object(bridge,'HOME',home),patch.object(bridge,'ROOT',home):
+                tail=bridge.ActivityTail('demo')
+                row=dict(type='event_msg',payload=dict(type='item_completed',turn_id='demo',
+                         item=dict(type='CommandExecution',command=['echo'],aggregated_output='x'*12000)))
+                log.write_text((json.dumps(row)+'\n')*32+'{"type":"event_msg","payload":{"type":"task_complete"}}\n')
+                self.assertTrue(tail.poll())
+                self.assertTrue(tail.more)
+                self.assertTrue(tail.poll())
+                self.assertFalse(tail.more)
+
     def test_remote_progress_at_command_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()

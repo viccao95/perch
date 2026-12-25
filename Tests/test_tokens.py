@@ -2,20 +2,6 @@ import unittest
 from Sources.tokens import Ledger, counter
 
 class Tokens(unittest.TestCase):
-    def test_health(self):
-        ledger=Ledger(len)
-        ledger.add('response_item',message('user','reconnecting'),6001)
-        ledger.add('event_msg',dict(type='exec_command_end',exit_code=1),6002)
-        self.assertEqual(ledger.report()['health'],[])
-        ledger.add('event_msg',dict(type='stream_error',message='private'),6003)
-        ledger.add('response_item',message('assistant','ok'),6010)
-        self.assertEqual(ledger.report()['health'],[dict(minute=100,reply=6010,retry=6003,failure=0,count=1)])
-        ledger.add('event_msg',dict(type='error',codex_error_info={'responseStreamDisconnected':{}}),6010.9)
-        self.assertGreater(ledger.report()['health'][0]['failure'],6010)
-        for i in range(101,140):
-            ledger.add('event_msg',dict(type='agent_message'),i*60)
-        self.assertEqual(len(ledger.report()['health']),30)
-
     def test_prefix_is_independent_and_does_not_count_the_previous_reply(self):
         for official in (0, 1100):
             l=Ledger(len)
@@ -161,6 +147,18 @@ class Tokens(unittest.TestCase):
         self.assertEqual(l.report()['turns'][0]['models'],{'alpha':6,'beta':6})
         self.assertIsNone(l.report()['perch'])
 
+    def test_image_payload_is_skipped_before_decoding(self):
+        import json
+        from Sources.tokens import token_record
+        image = 'data:image/png;base64,' + 'A'*300000
+        text = '文本 ' + json.dumps({'image_url':image[:50]})
+        record = dict(type='compacted',payload=dict(replacement_history=[
+            dict(type='message',content=[dict(text=text),dict(type="input_image",image_url=image)])]))
+        decoded = token_record(json.dumps(record,ensure_ascii=False).encode())
+        content = decoded['payload']['replacement_history'][0]['content']
+        self.assertEqual(content[0]['text'],text)
+        self.assertFalse(content[1]['image_url'])
+
     def test_repeated_context_and_compaction(self):
         l=Ledger(self.count)
         l.add('event_msg',dict(type='task_started',turn_id='a'))
@@ -221,6 +219,16 @@ class ReaderTests(unittest.TestCase):
             for spec in [[str(path),''],['sample',tmp]]:
                 path.write_text(text)
                 data=base64.b64encode(json.dumps(spec+[split,'auto']).encode()).decode()
+                def reconnect(saved=b''):
+                    params=base64.b64encode(json.dumps(spec+[split,'auto',len(saved)]).encode()).decode()
+                    wire=subprocess.check_output([sys.executable,'-I','-B','Sources/tokens.py',params,str(len(blob)),'once'],
+                                                 input=blob+saved,env=dict(os.environ,HOME=tmp),timeout=6)
+                    self.assertNotIn(b'PRIVATE',wire)
+                    state,report=wire.splitlines()
+                    self.assertTrue(state.startswith(b'@'))
+                    return state[1:],json.loads(report)
+                state,original=reconnect()
+                self.assertEqual(reconnect(state)[1],original)
                 cmd=[sys.executable,'-I','-B','Sources/tokens.py',data,str(len(blob))]
                 with subprocess.Popen(cmd,env=dict(os.environ,HOME=tmp),stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
                     def read():
@@ -242,3 +250,38 @@ class ReaderTests(unittest.TestCase):
                     finally:
                         proc.stdin.close()
                         proc.wait(timeout=5)
+
+    def test_reattach_counts_only_complete_new_records(self):
+        import contextlib,io,json,tempfile
+        from pathlib import Path
+        from Sources.tokens import watch
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'chat.jsonl'
+            def line(kind,p):
+                return json.dumps(dict(type=kind,payload=p))+'\n'
+            def run(saved=None,mode='auto'):
+                seen=[]
+                stream=io.StringIO()
+                with contextlib.redirect_stdout(stream):
+                    watch(path,lambda text:seen.append(text) or len(text),True,mode,saved)
+                self.assertNotIn('PRIVATE',stream.getvalue())
+                checkpoint,output=stream.getvalue().splitlines()
+                self.assertTrue(checkpoint.startswith('@'))
+                return json.loads(checkpoint[1:]),json.loads(output),seen
+            base=line('turn_context',dict(turn_id='one',model='gpt-5.6'))
+            base+=line('response_item',message('user','PRIVATE'))
+            base+=line('response_item',message('assistant','old'))
+            more=line('response_item',message('user','new'))
+            path.write_text(base+more[:4])
+            saved,first,_=run()
+            self.assertEqual(run(saved)[1:],(first,[]))
+            with path.open('a') as f:
+                f.write(more[4:]+line('response_item',message('assistant','ok')))
+                f.write(line('event_msg',dict(type='token_count',info=dict(total_token_usage=usage(7)))))
+            resumed,report,seen=run(saved)
+            self.assertEqual(seen,['new','ok'])
+            self.assertEqual(report,run()[1])
+            self.assertIn('old',run(saved,'o200k')[2])
+            path.write_text(base.replace('old','xxx'))
+            self.assertEqual(run(resumed)[1],run()[1])
+            self.assertIn('xxx',run(saved)[2])

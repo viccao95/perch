@@ -71,7 +71,15 @@ struct Sidebar:View {
      if m.waitingForRoute {
       VStack(spacing:9){
        Image(systemName:"arrow.triangle.2.circlepath").font(.title2)
-       Text(tr("等待可用的 Codex 对话","Waiting for a Codex chat")).fontWeight(.medium)
+       if m.nextRetry != nil {
+        Text(m.dev.match).fontWeight(.medium).multilineTextAlignment(.center)
+        Text(tr("正在自动重试","Retrying automatically")).foregroundStyle(.secondary)
+        Button(tr("立即重试","Retry now")){m.nextRetry=Date()}.foregroundStyle(blue).accessibilityIdentifier("perch.route.retry")
+       }else if m.awaitingSSH {
+        Text(tr("正在匹配 SSH 对话…","Matching SSH chat…")).fontWeight(.medium)
+       }else{
+        Text(tr("等待可用的 Codex 对话","Waiting for a Codex chat")).fontWeight(.medium)
+       }
        Text(tr("未匹配时可关闭上方的自动跟随，手动选择会话。","Turn off Auto-follow above to select a session manually.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
       }.padding()
      }
@@ -160,8 +168,9 @@ struct TerminalPane:View {
    if let session=m.session,let feed=m.feed,feed.url==session,let start=value.started {item.trace=feed.points.context(at:start) ?? Trace()}
    return item
   }
-  let records=(m.demo.map{[$0]} ?? [])+Entry.mergeRelay(live,history:m.feed?.entries ?? [])
-  CommandTimeline(records:records,local:true,empty:tr("暂无活动记录","No activity yet"),progress:m.demo==nil ? m.feed?.progress ?? TurnProgress():TurnProgress(),tokenSource:m.demo==nil ? m.feed.map{.file($0.url)}:nil).id(m.session?.path ?? m.feed?.url.path ?? m.active?.path ?? "")
+  let records=Entry.mergeRelay(live,history:m.feed?.entries ?? [])
+  if !m.testStatus.isEmpty {Text(m.testStatus).font(.caption.monospacedDigit()).foregroundStyle(.secondary).padding(5).accessibilityIdentifier("perch.live.test")}
+  CommandTimeline(records:records,local:true,empty:tr("暂无活动记录","No activity yet"),progress:m.feed?.progress ?? TurnProgress(),tokenSource:m.feed.map{.file($0.url)}).id(m.session?.path ?? m.feed?.url.path ?? m.active?.path ?? "")
  }
 }
 
@@ -198,6 +207,7 @@ struct CommandTimeline:View {
  @State private var limit=240
  @State private var searchOpen=false
  @State private var filtersOpen=false
+ @State private var stepsOpen=false
  private var scope:String {m.place.key+"|"+(local ? m.session?.path ?? m.feed?.url.path ?? "":m.dev.chosen?.id ?? "")}
  private var teamTurn:String? {
   get {m.subtasks.scope==scope ? m.subtasks.turn:nil}
@@ -415,6 +425,7 @@ struct CommandTimeline:View {
   }
  }
  private func reveal(_ row:Entry,asFailure:Bool=false){
+  stepsOpen=true
   if kind != nil || !q.isEmpty || risksOnly {
    kind=nil;q="";risksOnly=false
    DispatchQueue.main.async {showEvidence(row,asFailure:asFailure)}
@@ -452,10 +463,10 @@ struct CommandTimeline:View {
     }.buttonStyle(.plain).padding(.horizontal,7).padding(.top,4).accessibilityIdentifier("perch.notice")
  }
 
- @ViewBuilder private func overview(_ summary:FlowSummary)->some View {
+ @ViewBuilder private func overview(_ summary:FlowSummary,glance:Bool)->some View {
   ActivityOverview(inspect:{row in
    reveal(row,asFailure:summary.ended && summary.failures.contains{$0.id==row.id})
-  },summary:summary,developer:$developer,pinned:focus.pinned)
+  },summary:summary,developer:$developer,pinned:focus.pinned,glance:glance)
    .onChange(of:developer){_,_ in teamTurn=nil;disclosure=[:];reset+=1}
   if compact,summary.ended,let index=summary.failures.firstIndex(where:{$0.id==focus.pinned}) {
    HStack(spacing:10){
@@ -478,8 +489,7 @@ struct CommandTimeline:View {
 
  @ViewBuilder private var sessionMenu:some View {
   if local {Menu{
-   Button(tr("测试实时输出（4 秒）","Test live output (4s)")){focus.resume();q="";risksOnly=false;kind=nil;m.testStream()}.disabled(m.demoRunning || m.active==nil)
-   if m.demo != nil {Button(tr("清除测试记录","Clear test history")){m.demo=nil}}
+   Button(tr("测试实时输出（4 秒）","Test live output (4s)")){m.testStream()}.disabled(m.demoRunning || m.active==nil)
    Button(tr("启用项目实时追踪…","Enable live tracking…")){m.setup(true)}
    Button(tr("移除项目实时追踪…","Remove live tracking…")){m.setup(false)}
    Divider()
@@ -488,10 +498,13 @@ struct CommandTimeline:View {
   }label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()}
  }
 
- private var controls:some View {
+ private func controls(_ summary:FlowSummary)->some View {
   HStack(spacing:9){
    if !developer {
-    Text(tr("活动","Activity")).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary).fixedSize()
+    if summary.hasOverview && compact && !searchOpen && !filtersOpen && focus.automatic && teamTurn==nil {
+     Button{stepsOpen=false}label:{Image(systemName:"chevron.up").frame(width:22,height:20)}
+      .accessibilityLabel(tr("收起执行过程","Hide steps")).help(tr("收起执行过程","Hide steps"))
+    }else{Text(tr("活动","Activity")).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary).fixedSize()}
     Button{searchOpen.toggle();if !searchOpen {q=""}}label:{Image(systemName:"magnifyingglass")}.help(tr("搜索活动","Search activities"))
     Button{filtersOpen.toggle()}label:{Image(systemName:filtersOpen || kind != nil || risksOnly ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}.help(tr("筛选活动","Filter activities")).accessibilityIdentifier("perch.filters")
     Spacer(minLength:0)
@@ -525,18 +538,10 @@ struct CommandTimeline:View {
   }else {Spacer();Text(risksOnly ? tr("没有匹配的风险活动","No matching flagged activities") : q.isEmpty && kind==nil ? empty:tr("没有匹配的活动","No matching activities")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding();Spacer()}
  }
 
- var body:some View {
-  let window=compact && teamTurn==nil ? ActivityPresentation.recent(records,limit:limit,pinned:focus.pinned):records
-  let presented=compact ? ActivityPresentation.linear(window,pinned:focus.pinned):records
-  let filtered=ActivityPresentation.ofKind(kind,in:risksOnly ? presented.filter{$0.risk != nil}:presented)
-  let turns=TraceTurn.make(filtered,query:q,groupSteps:developer)
-  let rows:[Entry]=q.isEmpty ? filtered:Array(turns.flatMap{$0.groups}.flatMap{$0.entries}.reversed())
-  let item=focus.current(rows,preferRunning:false)
-  let summary=FlowSummary(records,progress:progress,showNotice:compact)
-  VStack(spacing:0){
-   overview(summary)
+ @ViewBuilder private func flowHeader(_ summary:FlowSummary,glance:Bool)->some View {
+   overview(summary,glance:glance)
    if let report=usage {
-    if let last=report.turns.last,!records.contains(where:{$0.trace.turn==last.id}) {
+    if let last=report.turns.last,glance || !records.contains(where:{$0.trace.turn==last.id}) {
      HStack(spacing:0){
       Text(tr("本轮","Turn")).font(.caption2).padding(.leading,10)
       TokenLine(pair:last,report:report)
@@ -547,13 +552,66 @@ struct CommandTimeline:View {
      Button(failure+tr(" · 重试"," · Retry")){reader.start(tokenSource)}.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).frame(height:25)
     }else{Text(tr("正在核对 Token…","Counting tokens…")).font(.caption).foregroundStyle(.secondary).frame(height:25)}
    }
-   controls
+ }
+ private func recentActivity(_ summary:FlowSummary)->some View {
+  VStack(alignment:.leading,spacing:0){
+    Button{stepsOpen=true}label:{
+     HStack{
+      Text(tr("查看执行过程","Show steps")).fontWeight(.medium)
+      Spacer()
+      Text(String(summary.total)).monospacedDigit().foregroundStyle(.secondary)
+      Image(systemName:"chevron.right").font(.caption)
+     }.frame(height:36).contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(blue).accessibilityIdentifier("perch.steps")
+   if !summary.recentSteps.isEmpty {
+    Divider()
+    Text(tr("最近活动","Recent activity")).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical,8)
+    ForEach(summary.recentSteps){step in
+     Button{reveal(step,asFailure:step.failed)}label:{
+      HStack(spacing:6){
+       Image(systemName:step.running ? "waveform":step.failed ? "exclamationmark.circle":step.kind.icon)
+        .foregroundStyle(step.running ? blue:step.failed ? .orange:.secondary)
+       Text(verbatim:TurnVerification.classify(step) == .test ? tr("运行测试","Run tests"):step.actionTitle).lineLimit(1).truncationMode(.middle)
+       Spacer(minLength:0)
+       Text(step.resultLabel).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+      }.font(.system(size:11.5)).frame(height:25).contentShape(Rectangle())
+     }.buttonStyle(.plain).help(step.cmd)
+    }
+   }
+   if let live=summary.current,live.running,live.kind == .terminal,!live.output.isEmpty {
+    Text(verbatim:String(live.output.suffix(2048).split(separator:"\n").suffix(5).joined(separator:"\n")))
+     .font(.system(size:11,design:.monospaced)).textSelection(.enabled).lineLimit(7).truncationMode(.head)
+     .padding(8).frame(maxWidth:.infinity,alignment:.leading).background(Color.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:7)).padding(.top,6)
+   }
+  }.padding(.horizontal,14).padding(.bottom,10)
+ }
+ var body:some View {
+  let summary=FlowSummary(records,progress:progress,showNotice:compact)
+  let glance=summary.hasOverview && compact && !stepsOpen && focus.automatic && teamTurn==nil && !searchOpen && !filtersOpen
+  let window:[Entry]=glance ? []:compact && teamTurn==nil ? ActivityPresentation.recent(records,limit:limit,pinned:focus.pinned):records
+  let presented=compact ? ActivityPresentation.linear(window,pinned:focus.pinned):records
+  let filtered=ActivityPresentation.ofKind(kind,in:risksOnly ? presented.filter{$0.risk != nil}:presented)
+  let turns=TraceTurn.make(filtered,query:q,groupSteps:developer)
+  let rows:[Entry]=q.isEmpty ? filtered:Array(turns.flatMap{$0.groups}.flatMap{$0.entries}.reversed())
+  let item=focus.current(rows,preferRunning:false)
+  VStack(spacing:0){
+   if glance {
+    ScrollView {
+     VStack(spacing:0){
+      flowHeader(summary,glance:true)
+      recentActivity(summary)
+     }
+    }
+   }else{
+   flowHeader(summary,glance:false)
+   controls(summary)
    if !developer && searchOpen {TextField(tr("搜索活动","Search activities"),text:$q).textFieldStyle(.roundedBorder).padding(.horizontal,8)}
    if developer || filtersOpen || kind != nil {ActivityFilter(kind:$kind,rows:records)}
    Divider().onChange(of:kind){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
    results(turns,item,earlier:records.count-window.count)
+   }
    Divider()
-   StatusBar(quota:m.quota,remote:m.remote,report:usage,inFlow:true)
+   StatusBar(quota:m.quota,remote:m.remote,report:usage)
   }.onChange(of:tokenSource,initial:true){_,source in reader.start(source)}
    .onChange(of:tokenizer){_,_ in reader.start(tokenSource)}
    .onDisappear{reader.stop()}
@@ -564,7 +622,7 @@ struct CommandTimeline:View {
     if !Task.isCancelled {quiet=watch}
    }
    .onChange(of:q){_,_ in teamTurn=nil;focus.resume();disclosure=[:];reset+=1}
-   .onChange(of:records.map(\.id)){_,_ in focus.reconcile(records)}
+   .onChange(of:focus.automatic ? nil:records.map(\.id)){_,_ in focus.reconcile(records)}
    .onChange(of:focus.automatic ? nil:item?.output){_,_ in
     if let item,item.running,item.id==focus.pinned {focus.pin(item)}
    }
@@ -581,7 +639,7 @@ struct WorkspaceTitle:View {
  @EnvironmentObject var m:Model
  @ObservedObject var d:Developer
  var body:some View {
-  let remote=m.page==4
+  let remote=m.waitingForRoute ? m.awaitingSSH:m.page==4
   let title=remote ? Workspace.hostName:(m.active?.lastPathComponent ?? "Perch")
   HStack(spacing:6){
    Image(systemName:remote ? "server.rack":"desktopcomputer").foregroundStyle(.secondary)
@@ -602,7 +660,6 @@ struct StatusBar:View {
  @ObservedObject var quota:QuotaMonitor
  @ObservedObject var remote:Connection
  let report:TokenReport?
- var inFlow=false
  @State private var usageOpen=false
  private var git:String {
   if m.page==4 {
@@ -622,7 +679,7 @@ struct StatusBar:View {
     Label(quota.remaining,systemImage:"chart.bar").fixedSize()
    }.help(tr("Codex 剩余额度","Codex remaining")).accessibilityIdentifier("perch.quota")
     .popover(isPresented:$usageOpen){quota.card.padding(8)}
-   NetworkButton(events:report?.health ?? [],remote:m.page==4,inFlow:inFlow,path:quota.path).id(m.page==4)
+   NetworkButton(monitor:m.network,remote:m.page==4,path:quota.path).id(m.page==4)
    if let report {TokenLine(pair:report.session,report:report).layoutPriority(1)}
    Spacer(minLength:0)
    Button{m.useTool(4)}label:{

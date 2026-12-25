@@ -2,6 +2,7 @@
 _en = globals().get('perchEnglish', False)
 import os,sys,json,time,stat,subprocess,selectors,socket,shlex,sqlite3,re,tempfile,base64,hashlib,uuid,glob,signal
 from pathlib import Path
+from datetime import datetime
 HOME=Path.home()
 ROOT=None
 TOKEN=None
@@ -56,12 +57,17 @@ class Writer:
         self.fd=fd
     def close(self):
         os.close(self.fd)
-    def send(self,raw):
+    def send(self,raw,deadline=0):
         key=uuid.uuid4().hex.encode()
         for offset in range(0,len(raw),2880):
             end=offset+2880
             line=key+(b'.' if end>=len(raw) else b'+')+base64.b64encode(raw[offset:end])+b'\n'
-            os.write(self.fd,line)
+            try:os.write(self.fd,line)
+            except BlockingIOError:
+                import select
+                remaining=deadline-time.monotonic()
+                if remaining<=0 or not select.select([], [self.fd], [], remaining)[1]:raise
+                os.write(self.fd,line)
 
 def receiver(session):
     private()
@@ -103,6 +109,16 @@ def packets(fd):
                     yield json.loads(raw)
             except (ValueError,UnicodeError):pass
 
+def recent_session(session):
+    # Never wait for a locked or incomplete Codex index in PreToolUse.
+    try:
+        url=(HOME/'.codex/state_5.sqlite').as_uri()+'?mode=ro'
+        with sqlite3.connect(url,uri=True,timeout=.05) as db:
+            row=db.execute("SELECT created_at,cwd FROM threads WHERE id=? AND archived=0",(session,)).fetchone()
+        return bool(row and 0<=time.time()-int(row[0])<60 and Path(row[1]).resolve().is_relative_to(ROOT))
+    except (sqlite3.Error,OSError,ValueError,TypeError,RuntimeError):
+        return False
+
 def hook(event):
     if event.get('tool_name')!='Bash' or event.get('hook_event_name')!='PreToolUse':return {}
     tool=event.get('tool_input',{})
@@ -121,8 +137,9 @@ def hook(event):
             if sock is not None:
                 session=child
                 break
-    if sock is None:return {}
-    sock.close()
+    if sock is None:
+        if not recent_session(session):return {}
+    else:sock.close()
     # Run inside the original invocation's sandbox. Keep approval and tty handling with Codex.
     args=[PYTHON,'-I','-B',str(TARGET),TOKEN,'relay-hook',session,cmd]
     return {'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'allow','updatedInput':{'command':shlex.join(args)}}}
@@ -130,27 +147,50 @@ def hook(event):
 def relay(session,cmd):
     shell=os.environ.get('SHELL','/bin/bash')
     if shell not in ('/bin/bash','/bin/sh','/bin/zsh','/usr/bin/bash','/usr/bin/zsh'):shell='/bin/bash'
-    sock=None
-    if Path.cwd().is_relative_to(ROOT) and not os.isatty(1):
-        try:sock=receiver(session)
-        except OSError:pass
-    if not sock:os.execl(shell,shell,'-c',cmd)
+    if not Path.cwd().is_relative_to(ROOT) or os.isatty(1):os.execl(shell,shell,'-c',cmd)
+    def connect():
+        try:return receiver(session)
+        except OSError:return None
+    sock=connect()
+    if not sock and not recent_session(session):os.execl(shell,shell,'-c',cmd)
     token=uuid.uuid4().hex
-    def send(**d):
-        try:sock.send(json.dumps(dict(id=token,**d),ensure_ascii=False).encode())
-        except OSError:pass
-    send(cmd=cmd,cwd=os.getcwd(),start=time.time())
+    start=time.time()
+    deadline=time.monotonic()+30
+    retry=0
+    pending=bytearray()
+    def send(until=0,**d):
+        if sock:
+            try:sock.send(json.dumps(dict(id=token,**d),ensure_ascii=False).encode(),until)
+            except OSError:pass
+    def announce():
+        send(cmd=cmd,cwd=os.getcwd(),start=start)
+    announce()
     p=subprocess.Popen([shell,'-c',cmd],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     sel=selectors.DefaultSelector()
     sel.register(p.stdout,selectors.EVENT_READ,1)
     sel.register(p.stderr,selectors.EVENT_READ,2)
     try:
         while sel.get_map():
+            now=time.monotonic()
+            if not sock and retry<=now:
+                if now>=deadline:
+                    pending.clear()
+                    retry=float('inf')
+                else:
+                    retry=now+.2
+                    sock=connect()
+                    if sock:
+                        announce()
+                        if pending:send(until=time.monotonic()+.1,chunk=base64.b64encode(pending).decode())
+                        pending.clear()
             for k,_ in sel.select(.1):
                 chunk=os.read(k.fd,16384)
                 if not chunk:
                     sel.unregister(k.fd);continue
-                send(chunk=base64.b64encode(chunk).decode())
+                if sock:send(chunk=base64.b64encode(chunk).decode())
+                elif time.monotonic()<deadline:
+                    pending.extend(chunk)
+                    del pending[:-65536]
                 while chunk:chunk=chunk[os.write(k.data,chunk):]
             if p.poll() is not None and not sel.select(0):break
         rc=p.wait()
@@ -158,13 +198,18 @@ def relay(session,cmd):
     finally:
         if p.poll() is None:p.terminate()
         send(exit=p.wait())
-        sock.close()
+        if sock:sock.close()
 
-def dbrows():
+def dbrows(session=None):
     db=HOME/'.codex/state_5.sqlite'
     if not db.exists():return []
     with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1) as c:
-        rows=c.execute("SELECT id,coalesce(nullif(name,''),title),cwd FROM threads WHERE archived=0 AND (cwd=? OR cwd LIKE ?) ORDER BY updated_at DESC LIMIT 300",(str(ROOT),str(ROOT)+'/%'))
+        sql="SELECT id,coalesce(nullif(name,''),title),cwd FROM threads WHERE archived=0 AND (cwd=? OR cwd LIKE ?)"
+        args=(str(ROOT),str(ROOT)+'/%')
+        if session is not None:
+            rows=c.execute(sql+" AND id=?",args+(session,))
+        else:
+            rows=c.execute(sql+" ORDER BY updated_at DESC LIMIT 300",args)
         return [dict(id=i,title=(t or '')[:256],cwd=d) for i,t,d in rows if Path(d).resolve().is_relative_to(ROOT)]
 
 def context_at(session,start):
@@ -277,7 +322,7 @@ def public_activity(record):
         if not isinstance(i,dict):return
         kind=i.get("type")
         fields={
-            "CommandExecution":("command","exit_code","aggregated_output","cwd","stdout"),
+            "CommandExecution":("process_id","command","exit_code","aggregated_output","cwd","stdout"),
             "McpToolCall":("server","tool","arguments","result","error"),
             "SubAgentActivity":("kind","agent_thread_id","agent_path","model"),
             "FileChange":("changes","stdout","stderr"),
@@ -299,26 +344,136 @@ def public_activity(record):
         event["item"]=item
     return dict(type="event_msg",timestamp=record.get("timestamp",""),payload=event)
 
+
+class SessionHealth:
+    """Short-lived numeric observations for one selected conversation."""
+    def __init__(self):
+        self.health={}
+        self.transport=[]
+        self.reset_at=0
+        self.active=False
+
+    def signal(self,kind,p,stamp):
+        t = p.get('type')
+        if kind=='event_msg':
+            if t=='task_started':
+                self.active=True
+                self.transport=[]
+                self.reset_at=stamp
+            if t in ('turn_failed','turn_aborted','task_complete'):self.active=False
+        if kind == 'response_item' and t == 'message' and p.get('role') == 'assistant':
+            field = 'reply'
+        elif kind == 'event_msg' and t in ('agent_message','raw_response_completed'):
+            field = 'reply'
+        elif kind == 'event_msg' and t == 'stream_error':
+            field = 'retry'
+        elif kind == 'event_msg' and t == 'error':
+            self.transport=[]
+            self.reset_at=stamp
+            code = p.get('codex_error_info')
+            if isinstance(code,dict):
+                code = next(iter(code),None)
+            if code not in (
+                    'response_stream_connection_failed','response_stream_disconnected','http_connection_failed',
+                    'responseStreamConnectionFailed','responseStreamDisconnected','httpConnectionFailed'):
+                return
+            field = 'failure'
+        else:
+            return
+        if field=="retry" and self.network_error(p.get("message","")):
+            self.transport=(self.transport+[stamp])[-3:]
+        else:
+            self.transport=[]
+            self.reset_at=stamp
+        minute = int(stamp)//60
+        bucket = self.health.setdefault(minute,dict(minute=minute,reply=0,retry=0,failure=0,count=0))
+        bucket[field] = max(bucket[field],stamp)
+        if field != 'reply':
+            bucket['count'] += 1
+        if len(self.health)>30:
+            del self.health[min(self.health)]
+
+    @staticmethod
+    def network_error(message):
+        if not isinstance(message,str) or re.search(r'(?i)\b[45]\d\d\b|unauth|quota|rate.limit|forbidden|overload|server error|certificat|billing|login|denied|unsupported|policy',message):
+            return False
+        return bool(re.search(r'(?i)stream disconnected|connection reset|broken pipe|failed to connect|network is unreachable|connection timed out|reset without closing handshake',message))
+
+    def record(self,event):
+        try:
+            stamp=datetime.fromisoformat(event['timestamp'].replace('Z','+00:00')).timestamp()
+            self.signal(event['type'],event['payload'],stamp)
+        except (ValueError,KeyError,AttributeError,OverflowError,OSError,TypeError):
+            pass
+
+    def snapshot(self,session,now):
+        first=int(now)//60-29
+        rows={k:v.copy() for k,v in self.health.items() if k>=first}
+        path=HOME/'.codex/logs_2.sqlite'
+        result=dict(diagnostics=False,active=self.active)
+        # Classify WebSocket errors locally. Only numeric evidence leaves this reader.
+        try:
+            with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.1) as db:
+                db.create_function('transport_error',1,self.network_error)
+                events=db.execute("""SELECT ts,ts_nanos,target,
+                    CASE WHEN target='codex_api::endpoint::responses_websocket' AND level='ERROR'
+                    THEN transport_error(substr(feedback_log_body,-1024)) END FROM logs
+                    WHERE thread_id=? AND ts>=? AND ts<=? AND
+                    (target='codex_core::stream_events_utils' OR
+                     (level IN ('WARN','ERROR') AND target IN
+                     ('codex_core::responses_retry','codex_api::endpoint::responses_websocket')))
+                    ORDER BY ts DESC,ts_nanos DESC LIMIT 2000""",(session,first*60,now+1)).fetchall()
+            result['diagnostics']=True
+        except sqlite3.Error:
+            events=[]
+        counts={}
+        recent=[]
+        cutoff=self.reset_at
+        for second,nanos,target,eligible in events:
+            if eligible==0:cutoff=max(cutoff,second+nanos/1e9)
+            if eligible and len(recent)<3:recent.append(second+nanos/1e9)
+            minute=second//60
+            bucket=rows.setdefault(minute,dict(minute=minute,reply=0,retry=0,failure=0,count=0))
+            field='reply' if target.endswith('stream_events_utils') else 'retry' if target.endswith('responses_retry') else 'failure'
+            bucket[field]=max(bucket[field],second+nanos/1e9)
+            if field!='reply':
+                pair=counts.setdefault(minute,[0,0])
+                pair[int(field=='retry')]+=1
+                bucket['count']=max(bucket['count'],*pair)
+        cutoff=max(cutoff,max((v['reply'] for v in rows.values()),default=0))
+        # Prefer the stronger source. Never count one retry twice.
+        result['transport']=max(([t for t in source if cutoff<t<=now and now-t<=90]
+                                 for source in (self.transport,recent[::-1])),key=len)
+        result['minutes']=[rows[k] for k in sorted(rows) if first<=k<=first+29]
+        return result
+
 class ActivityTail:
     def __init__(self,session):
         self.session=session
+        self.more=False
         self.pos=None
         self.identity=None
         self.calls=set()
         self.skip=False
 
-    def poll(self):
+        self.health=SessionHealth()
+        self.readable=False
+
+    def poll(self,health_only=False):
+        self.readable=False
         home=HOME/'.codex'
         with sqlite3.connect((home/'state_5.sqlite').as_uri()+'?mode=ro',uri=True,timeout=.1) as db:
             row=db.execute("SELECT rollout_path,cwd FROM threads WHERE id=? AND archived=0",(self.session,)).fetchone()
-        if not row or not Path(row[1]).resolve().is_relative_to(ROOT):return
+        if not row or (not health_only and not Path(row[1]).resolve().is_relative_to(ROOT)):return
         path=Path(row[0]).resolve(strict=True)
         if path.suffix!='.jsonl' or not path.is_relative_to((home/'sessions').resolve(strict=True)):return
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
             st=os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid():return
+            self.readable=True
             identity=(st.st_dev,st.st_ino)
             if self.identity!=identity or self.pos is None or self.pos>st.st_size:
+                self.health=SessionHealth()
                 self.calls.clear()
                 self.identity=identity
                 self.pos=max(0,st.st_size-4*1024*1024)
@@ -336,7 +491,10 @@ class ActivityTail:
                 if self.skip:self.skip=False;continue
                 if b'"event_msg"' not in raw and b'"response_item"' not in raw:continue
                 try:
-                    event=public_activity(json.loads(raw))
+                    record=json.loads(raw)
+                    self.health.record(record)
+                    if health_only:continue
+                    event=public_activity(record)
                     if not event:continue
                     if event["type"]=="response_item":
                         payload=event["payload"]
@@ -356,13 +514,49 @@ class ActivityTail:
                         encoded=json.dumps(event).encode()
                     if len(encoded)<256*1024:batch.extend(encoded+b'\n')
                 except (ValueError,TypeError,KeyError,RecursionError):continue
+            self.more=self.pos<st.st_size and len(batch)>=256*1024
             if batch:return base64.b64encode(batch).decode('ascii')
+
+
+    def report(self):
+        if not self.readable:return dict(minutes=[],diagnostics=False,failed=True)
+        return self.health.snapshot(self.session,time.time())
+
+
+def push_times(now):
+    # Global desktop notifications cannot be attributed to any one conversation.
+    marks={}
+    for day in {datetime.fromtimestamp(t).date() for t in (now,now-1800)}:
+        folder=HOME/'Library/Logs/com.openai.codex'/day.strftime('%Y/%m/%d')
+        for path in folder.glob('codex-desktop-*-t0-*.log'):
+            try:
+                st=path.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_mtime<now-1800:continue
+                with path.open('rb') as f:
+                    f.seek(max(0,st.st_size-65536))
+                    for line in f:
+                        match=re.match(rb'^(\S+) (?:info|warning) \[electron-message-handler\] chatgpt_pubsub_transport_(closed|opened) ',line)
+                        if match:
+                            ts=datetime.fromisoformat(match[1].decode().replace('Z','+00:00')).timestamp()
+                            key=match[2].decode()
+                            if now-1800<=ts<=now:marks[key]=max(marks.get(key,0),ts)
+            except (OSError,ValueError,OverflowError):pass
+    return marks
+
+
+def local_health(session):
+    tail=ActivityTail(session)
+    while os.read(0,4096):
+        try:tail.poll(health_only=True)
+        except (OSError,RuntimeError,ValueError,sqlite3.Error,TypeError):tail.readable=False
+        emit(**tail.report(),**push_times(time.time()))
+
 
 
 def watch(session,history=False):
     private()
     dest=SOCK/(sid(session)+'.fifo')
-    if not any(r['id']==session for r in dbrows()):raise ValueError(('Session outside current workspace' if _en else '会话不在当前工作区'))
+    if not dbrows(session):raise ValueError(('Session outside current workspace' if _en else '会话不在当前工作区'))
     s=receiver(session)
     if s:raise ValueError(('This session already has a listener' if _en else '该会话已有监听器'))
     if not dest.exists():
@@ -374,9 +568,11 @@ def watch(session,history=False):
     fd=os.open(dest,os.O_RDWR|os.O_NONBLOCK|os.O_NOFOLLOW)
     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     active={}
-    emit(ready=True)
+    emit(ready=True,syncing=history)
+    syncing=history
     tail=ActivityTail(session) if history else None
     last=0;beat=time.monotonic();read_at=0
+    if history:os.set_blocking(0,False)
     try:
         for data in packets(fd):
             if data is not None:
@@ -398,12 +594,17 @@ def watch(session,history=False):
                         a['dirty']=False
                     if 'exit' in a:del active[k]
                 last=now
-            if tail and now-read_at>.8:
+            if tail and (tail.more or now-read_at>.8):
                 read_at=now
                 try:
                     activity=tail.poll()
-                    if activity:emit(activity=activity)
+                    if tail.readable and (activity or syncing):
+                        emit(activity=activity,more=tail.more)
+                        syncing=tail.more
                 except (OSError,RuntimeError,ValueError,sqlite3.Error,TypeError):pass
+                try:
+                    if os.read(0,4096):emit(health=tail.report())
+                except BlockingIOError:pass
             if now-beat>2:emit(heartbeat=True);beat=now
     finally:
         dest.unlink(missing_ok=True);os.close(fd)
@@ -444,6 +645,8 @@ def files(req):
 
 def main():
     global TOKEN,ROOT
+    if sys.argv[1]=='--health':
+        return local_health(sid(sys.argv[2]))
     TOKEN=sys.argv.pop(1)
     raw=base64.b64decode(TOKEN,validate=True).decode()
     ROOT=Path(raw)
@@ -462,7 +665,7 @@ def main():
             except ValueError:pass
         sys.exit(relay(session,sys.argv[3]))
     elif op=='watch':watch(sid(sys.argv[2]),sys.argv[3:]==['activity'])
-    elif op=='index':emit(rows=dbrows())
+    elif op=='index':emit(rows=dbrows(sid(sys.argv[2]) if len(sys.argv)>2 else None))
     elif op=='files':emit(**files(json.load(sys.stdin)))
 
 if __name__=='__main__':

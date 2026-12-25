@@ -1,6 +1,46 @@
 import Foundation
 @main struct ActivityTests {
  static func main() throws {
+  let dual=Log()
+  func record(_ body:Obj,_ type:String="response_item") throws {
+   dual.ingest(try JSONSerialization.data(withJSONObject:["type":type,"timestamp":"2026-01-01T00:00:00.000Z","payload":body]))
+  }
+  func chunk(_ id:String,_ input:String,_ output:String) throws {
+   try record(["type":"custom_tool_call","name":"exec","call_id":id,"input":input])
+   try record(["type":"custom_tool_call_output","call_id":id,"output":[["text":"Script completed\nOutput:\n"],["text":output]]])
+  }
+  let missing="failed to spawn code-mode host /tmp/example/codex-code-mode-host: host executable was not found"
+  try record(["type":"custom_tool_call","name":"exec","call_id":"lost","input":"tools.exec_command({cmd:\"echo demo\"})"])
+  try record(["type":"custom_tool_call_output","call_id":"lost","output":missing])
+  let lost=dual.entries.last!
+  precondition(lost.failed && lost.output==missing && lost.kind == .tool)
+  precondition(FlowSummary([lost]).notice?.row.id==lost.id)
+  try chunk("open",#"text(await tools.exec_command({cmd:"echo first; sleep 5",yield_time_ms:300}))"#,
+            #"{"chunk_id":"a","session_id":71,"output":"first\n"}"#)
+  let terminal={dual.entries.filter{$0.kind == .terminal}}
+  precondition(terminal().count==1 && terminal()[0].running && terminal()[0].output=="first\n","Show first chunk before completion")
+  precondition(FlowSummary(Array(dual.entries.reversed())).notice==nil,"A new command clears the missing-host alert")
+  let initial=terminal()[0]
+  try chunk("poll",#"text(await tools.write_stdin({session_id:71,chars:""}))"#,
+            #"{"chunk_id":"b","session_id":71,"output":"second\n"}"#)
+  precondition(terminal().count==1 && terminal()[0].id==initial.id && terminal()[0].output=="first\nsecond\n","Append poll result once")
+  var hook=initial
+  hook.id="live-12";hook.output="first\nsecond\nthird\n"
+  let merged=Entry.mergeRelay([hook],history:dual.entries).filter{$0.kind == .terminal}
+  precondition(merged.count==1 && merged[0].output==hook.output && merged[0].relayID==hook.id)
+  try record(["type":"item_completed","item":["type":"CommandExecution","id":"done","process_id":"71","exit_code":0,"aggregated_output":hook.output,"command":initial.cmd]],"event_msg")
+  precondition(terminal().count==1 && terminal()[0].id=="done" && terminal()[0].relayID==initial.id && !terminal()[0].running,"Final history replaces the provisional command")
+  try chunk("next","text(await tools.exec_command({cmd:'sleep 4'}))",#"{"chunk_id":"c","session_id":87,"output":"token=demo-secret"}"#)
+  try record(["type":"turn_aborted"],"event_msg")
+  precondition(terminal().last?.running==false && terminal().last?.failed==false && terminal().last?.output.contains("demo-secret")==false,"Missing final exit stays unknown")
+  let parallel=Log()
+  parallel.read(URL(fileURLWithPath:"build/dual.fixture"))
+  let pair=parallel.entries.filter{$0.kind == .terminal}
+  precondition(pair.count==2 && pair[0].running && pair[0].output=="71" && pair[1].relayID=="stream/tool/test72","SSH keeps parallel commands distinct")
+  hook.status="0"
+  let gap=Entry.mergeRelay([hook],history:[initial])
+  precondition(gap.count==1 && gap[0].status=="0","Completed SSH relay closes provisional row before history")
+  precondition(initial.resultLabel=="LIVE","First tool latency is not command duration")
   func attempt(_ id:String,_ status:String,_ turn:String="latest",_ cmd:String="swift test")->Entry {
    Entry(id:id,time:"",cmd:cmd,output:"",cwd:"/demo",status:status,elapsed:"",trace:Trace(turn:turn))
   }
@@ -28,6 +68,26 @@ import Foundation
   precondition(reset.failed==2 && reset.notice==nil)
   var retest=attempt("retest","LIVE")
   retest.output="[8/12] Testing Orbit.CacheTests/testWindow"
+  var prior=attempt("prior","1")
+  prior.output="Test Case '-[Orbit.API testTimeout]' failed (0.1 seconds)."
+  retest.output="Test Case '-[Orbit.API testTimeout]' passed (0.1 seconds).\n[8/12] Testing Orbit.API/testRetry"
+  let cases=TurnVerification([retest,prior]).cases
+  precondition(FlowSummary([retest,prior]).hasOverview && !FlowSummary([absent]).hasOverview)
+  precondition(cases.map(\.name)==["testTimeout","testRetry"] && cases.map(\.state)==[.recovered,.running])
+  precondition(TurnVerification([retest]).cases.first?.state == .passed)
+  var py=attempt("unit","LIVE","latest","python3 -B -m unittest -v")
+  py.output="testFirst (demo.API.testFirst) ... ok\ntestNext (demo.API.testNext) ... "
+  precondition(TurnVerification([py]).cases.map(\.state)==[.passed,.running])
+  var prefixed=attempt("env","LIVE","latest","PATH=/Library/Tools/bin:$PATH /bin/python3 -B -m unittest discover -s /tmp/demo -v")
+  prefixed.output=py.output
+  precondition(TurnVerification([prefixed]).cases.map(\.state)==[.passed,.running])
+  precondition(TurnVerification.classify(attempt("unsafe","0","latest","PATH=$(echo x) python3 -m unittest"))==nil)
+  let shellTest="PATH=/Tools/bin:$PATH /bin/sh -c 'python3 -B -m unittest discover -s /tmp/demo -v'"
+  precondition(TurnVerification.classify(attempt("shell","0","latest",shellTest)) == .test)
+  precondition(TurnVerification.classify(attempt("chain","0","latest","/bin/sh -c 'python3 -m unittest; true'"))==nil)
+  py.status="1";py.output+="FAIL\n"
+  precondition(TurnVerification([py]).cases.map(\.state)==[.passed,.failed])
+  precondition(TurnVerification([attempt("later","0","latest","swift test"),py]).cases.isEmpty)
   let running=TurnVerification([retest,attempt("first","1")])
   precondition(running.retryFailure?.id=="first" && running.testProgress?.step==8 && running.testProgress?.total==12)
   precondition(TurnVerification([retest,attempt("other","1","latest","npm test")]).retryFailure==nil)
@@ -68,6 +128,12 @@ import Foundation
   let unit="python3 -B -m unittest discover -s demo"
   let retry=attempt("retry","0","latest",unit)
   let failure=attempt("failure","1","latest",unit)
+  var passedUnit=retry;passedUnit.output="Ran 2 tests in 0.01s\nOK"
+  let cleaned=FlowSummary([attempt("cleanup","0","latest","echo clean"),passedUnit,failure],progress:ended)
+  precondition(cleaned.testResult==tr("2 项测试通过","2 tests passed") && cleaned.failed==1)
+  precondition(FlowSummary([attempt("late","1","latest","false"),passedUnit,failure],progress:ended).testResult==nil)
+  let history=FlowSummary([attempt("finish","0"),passedUnit,failure,attempt("old","0"),attempt("other","0","unrelated")])
+  precondition(history.recentSteps.map(\.id)==["failure","retry","finish"])
   let built=attempt("build","0","latest","swift build")
   let commit=attempt("commit","0","latest","git commit -m update")
   let verified=FlowSummary([commit,built,retry,edit,failure],progress:ended).verification
@@ -145,6 +211,11 @@ import Foundation
   precondition(SkillEvidence.mentions("请用 $tdd")==["tdd"])
   precondition(SkillEvidence.mentions("$path").isEmpty)
   precondition(SkillEvidence.mentions("请用 $tdd 查看变量 $file")==["tdd"])
+  let both=Log()
+  for name in ["tdd","ponytail"] {
+   both.recordSkill(name,trace:Trace(turn:"both"),time:"",started:nil){$0.requested=name=="tdd";$0.readIDs=["read"]}
+  }
+  precondition(FlowSummary(Array(both.entries.reversed())).skills.map(\.cmd)==["tdd","ponytail"])
   var baseline=[String]()
   for path in ["build/local.fixture","build/ssh.fixture"] {
    let replay=Log()
@@ -156,7 +227,14 @@ import Foundation
    precondition(!standalone.ended && standalone.skills.isEmpty && standalone.notice?.row.id=="risk")
    precondition(end.phase == .completed && end.commands==2 && end.failed==0)
    precondition(end.testResult==tr("12 项测试通过","12 tests passed"))
+   precondition(end.hasOverview)
    precondition(end.skills.map{$0.cmd}==["test"] && end.servers.first?.name=="GitHub" && end.servers.first?.count==7)
+   let service=end.servers[0]
+   let issue=Entry(id:"issue",time:"",cmd:"",output:"",cwd:"",status:"recorded",elapsed:"",trace:service.row.trace,detail:ActivityDetail(kind:.mcp,name:"github.get_issue",input:"",output:"",source:"codex_apps"))
+   precondition(FlowSummary([issue,issue]).servers.first?.operation==issue.actionTitle+" ×2")
+   let mixed=FlowSummary([issue,service.row,issue,service.row])
+   precondition(mixed.servers.map(\.operation)==[issue.actionTitle+" ×2",tr("查询 CI","Check CI")+" ×2"])
+   precondition(mixed.servers[0].id != mixed.servers[1].id)
    precondition(end.agents.first?.name=="Atlas" && end.agents.count==1)
    try replay.ingest(JSONSerialization.data(withJSONObject:["type":"event_msg","payload":["type":"task_started","turn_id":"fresh"]]))
    let fresh=FlowSummary(rows,progress:replay.progress)
@@ -360,7 +438,8 @@ import Foundation
   let session="00000000-0000-0000-0000-000000000001"
   let raw="printf 'first'; sleep 4; printf 'last'"
   let quoted="'"+raw.replacingOccurrences(of:"'",with:"'\"'\"'")+"'"
-  for prefix in ["/usr/bin/python3 -I '/Users/Example User/Perch.app/Contents/Resources/relay.py' run-hook /bin/zsh ",
+  for prefix in ["/Library/Developer/CommandLineTools/usr/bin/python3 -I /Applications/Perch.app/Contents/Resources/relay.py run-hook /bin/zsh ",
+                 "/usr/bin/python3 -I '/Users/Example User/Perch.app/Contents/Resources/relay.py' run-hook /bin/zsh ",
                  "/usr/bin/python3 -I -B /home/demo/.local/share/perch/bridge.py L2RlbW8= relay-hook ",
                  "/usr/bin/python3 -I -B /home/demo/.local/share/codex-companion/bridge.py relay-hook "] {
    let wrapped=prefix+session+" "+quoted

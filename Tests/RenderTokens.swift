@@ -28,6 +28,7 @@ import SwiftUI
   let minutes=(72...100).filter{$0%5 != 0 || $0==100}.map{HealthMinute(minute:$0,reply:Double($0*60+5))}
   let health=CodexHealth(events:minutes,remote:false,sample:networkSample,now:6010)
   try render(HealthCard(health:health,remote:false,sample:networkSample),"health")
+  try render(HealthCard(health:health,remote:false,sample:networkSample,interval:10,incidents:2,checked:Date(timeIntervalSince1970:6010),reachable:true,details:true),"sampling")
   let standalone=CodexHealth(events:minutes,remote:false,sample:nil,now:6010)
   let defaults=UserDefaults(suiteName:"app.perch.render.fresh")!
   precondition(defaults.data(forKey:Workspace.key)==nil)
@@ -36,6 +37,8 @@ import SwiftUI
   try render(HealthCard(health:standalone,remote:false,failed:true,available:true).defaultAppStorage(defaults),"standalone")
   let interrupted=CodexHealth(events:[HealthMinute(minute:100,retry:6007,count:1)],remote:true,sample:nil,now:6010)
   try render(HealthCard(health:interrupted,remote:false),"interrupted")
+  try render(HealthCard(health:CodexHealth(events:[],remote:false,sample:networkSample,now:6010),remote:false,signals:SessionSignals(closed:6001,opened:6004),sample:networkSample),"waiting")
+  try render(HealthCard(health:CodexHealth(events:[],remote:true,sample:nil,now:6010,readFailed:true),remote:true),"read-error")
   let current=TokenPair(id:"demo",codex:TokenAmount(input:120000,output:8420,cached:108000),perch:TokenAmount(input:117500,output:8100,cached:98700),models:["model-A":119420,"model-B":9000],encodings:["o200k"],fallback:true,perchModels:["model-A":116500,"model-B":9100],cacheReason:"expired",gapSeconds:60031)
   let previous=TokenPair(id:"chat",codex:TokenAmount(input:23510,output:401,cached:0),perch:TokenAmount(input:23009,output:300,cached:0),cacheReason:"first")
   let fixture=TokenReport(turns:[previous,current],codex:TokenAmount(input:143510,output:8821,cached:108000),perch:TokenAmount(input:140509,output:8400,cached:98700),partial:true)
@@ -68,6 +71,17 @@ import SwiftUI
   let end=TurnProgress(trace:Trace(turn:"search"),phase:.completed)
   try render(CommandTimeline(records:Array(demo.reversed()),local:true,empty:"",progress:end)
    .environmentObject(Model()).frame(width:250,height:530),"search-results")
+  let waiting=Model()
+  waiting.autoProject=true
+  let missingChat=DesktopRoute.local(UUID().uuidString)
+  for _ in 0..<5 {waiting.applyRoute(missingChat)}
+  precondition(waiting.nextRetry != nil && waiting.waitingForRoute,"Slow indexing must not strand auto-follow")
+  try render(Sidebar().environmentObject(waiting).frame(width:250,height:390),"route-retry")
+  let broken=Log()
+  for payload in [["type":"custom_tool_call","name":"exec","call_id":"broken","input":"tools.exec_command({cmd: \"echo demo\"})"],["type":"custom_tool_call_output","call_id":"broken","output":"failed to spawn code-mode host /demo/codex-code-mode-host: host executable was not found"]] {
+   try broken.ingest(JSONSerialization.data(withJSONObject:["type":"response_item","payload":payload]))
+  }
+  try render(CommandTimeline(records:broken.entries,local:true,empty:"").environmentObject(Model()).frame(width:250,height:520),"host-missing")
   let sample=Model()
   sample.autoProject=false
   sample.active=URL(fileURLWithPath:"/demo/Orbit")
@@ -76,10 +90,26 @@ import SwiftUI
   let trace=Trace(turn:"demo",title:"Orbit")
   let failed=Entry(id:"original",time:"",cmd:"swift test",output:"expected 2048, got 0",cwd:"/demo",status:"1",elapsed:"2s",trace:trace)
   var live=failed
-  live.id="retry";live.status="LIVE";live.output="[8/12] Testing Orbit.CacheTests/testWindow"
-  sample.live=[live,failed]
+  live.id="retry";live.status="LIVE"
+  var original=failed
+  original.output="Test Case '-[Orbit.API testTimeout]' failed (0.5 seconds)."
+  live.output="Test Case '-[Orbit.API testTimeout]' passed (0.2 seconds).\n[8/12] Testing Orbit.API/testRetry"
+  func activity(_ id:String,_ kind:ActivityKind,_ name:String)->Entry {
+   Entry(id:id,time:"",cmd:"",output:"",cwd:"",status:"recorded",elapsed:"",trace:trace,detail:ActivityDetail(kind:kind,name:name,input:"",output:"",source:"codex_apps"))
+  }
+  var skill=activity("skill",.skill,"tdd")
+  skill.skill=SkillEvidence(name:"tdd",readIDs:["read"])
+  var child=activity("child",.agent,"Atlas")
+  child.childID="atlas";child.childEvent="completed";child.childName=tr("排查超时","Timeout")
+  sample.live=[live,original,child,activity("ci2",.mcp,"github.fetch_workflow_run_jobs"),activity("ci1",.mcp,"github.fetch_workflow_run_jobs"),skill]
+  var extra=activity("second",.skill,"ponytail")
+  extra.skill=SkillEvidence(name:"ponytail",readIDs:["read2"])
+  sample.live += [extra,activity("commit",.mcp,"github.fetch_commit")]
+  try render(Sidebar().environmentObject(sample).frame(width:250,height:680),"multi-flow")
+  sample.live.removeLast(2)
   for tools in [false,true] {
    sample.toolsVisible=tools
+   if !tools { try render(Sidebar().environmentObject(sample).frame(width:340,height:410),"web-flow") }
    try render(Sidebar().environmentObject(sample).frame(width:tools ? 300:250,height:680),tools ? "tools-open":"fusion")
   }
  }

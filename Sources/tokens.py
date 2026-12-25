@@ -1,4 +1,5 @@
 """Read-only token accounting. The same worker runs beside either transcript."""
+import hashlib
 import base64, functools, gzip, json, os, re, select, sqlite3, stat, sys
 from pathlib import Path
 from datetime import datetime
@@ -216,42 +217,12 @@ class Ledger:
         self.partial = False
         self.direct = set()
         self.responses = set()
-        self.health = {}
-
-    def signal(self,kind,p,stamp):
-        t = p.get('type')
-        if kind == 'response_item' and t == 'message' and p.get('role') == 'assistant':
-            field = 'reply'
-        elif kind == 'event_msg' and t in ('agent_message','raw_response_completed'):
-            field = 'reply'
-        elif kind == 'event_msg' and t == 'stream_error':
-            field = 'retry'
-        elif kind == 'event_msg' and t == 'error':
-            code = p.get('codex_error_info')
-            if isinstance(code,dict):
-                code = next(iter(code),None)
-            if code not in (
-                    'response_stream_connection_failed','response_stream_disconnected','http_connection_failed',
-                    'responseStreamConnectionFailed','responseStreamDisconnected','httpConnectionFailed'):
-                return
-            field = 'failure'
-        else:
-            return
-        minute = int(stamp)//60
-        bucket = self.health.setdefault(minute,dict(minute=minute,reply=0,retry=0,failure=0,count=0))
-        bucket[field] = max(bucket[field],stamp)
-        if field != 'reply':
-            bucket['count'] += 1
-        if len(self.health)>30:
-            del self.health[min(self.health)]
 
     def row(self,key):
         return self.rows.setdefault(key,dict(id=key,codex=None,perch=None))
 
     def add(self,kind,p,stamp=None):
         t = p.get('type')
-        if stamp is not None:
-            self.signal(kind,p,stamp)
         key = p.get('turn_id')
         if not isinstance(key,str) or not re.fullmatch('[a-zA-Z0-9_-]{1,100}',key):
             key = None
@@ -271,6 +242,7 @@ class Ledger:
             response = p.get('response_id')
             usage = amount(p.get('usage'))
             if isinstance(response,str) and response:
+                response = hashlib.sha256(response.encode()).hexdigest()
                 if response in self.responses:
                     return
                 self.responses.add(response)
@@ -324,7 +296,7 @@ class Ledger:
         total = {k:sum(a[k] for a in parts) for k in ('input','output')} if parts else None
         if total and all('cached' in a for a in parts):
             total['cached'] = sum(a['cached'] for a in parts)
-        return dict(health=list(self.health.values()),turns=rows,codex=self.official,perch=total,partial=self.partial or self.estimate.partial)
+        return dict(turns=rows,codex=self.official,perch=total,partial=self.partial or self.estimate.partial)
 
 def transcript(home,session,root):
     if root:
@@ -339,19 +311,61 @@ def transcript(home,session,root):
         raise ValueError()
     return path
 
-def watch(path,count,once=False,mode='auto'):
+# Only counts, de-duplication keys and bounded file fingerprints cross the pipe.
+def boundary(f,pos):
+    f.seek(0)
+    head = f.read(min(pos,4096))
+    f.seek(max(0,pos-4096))
+    return hashlib.sha256(head+f.read(min(pos,4096))).hexdigest()
+
+def checkpoint(ledger,f,st,pos):
+    e = ledger.estimate
+    return dict(file=[st.st_dev,st.st_ino],pos=pos,stamp=st.st_mtime_ns,edge=boundary(f,pos),
+                mode=e.mode,rows=ledger.rows,turn=ledger.turn,official=ledger.official,
+                previous=ledger.previous,partial=ledger.partial,direct=list(ledger.direct),
+                responses=list(ledger.responses),model=model_id(e.model) if e.model else None,
+                base=e.base,context=e.context,pending=e.pending,prior=e.previous_input,
+                started=e.started,reason=e.reset_reason,incomplete=e.partial)
+
+def resume(ledger,f,st,c):
+    e = ledger.estimate
+    if not c or c['file']!=[st.st_dev,st.st_ino] or c['mode']!=e.mode or c['base'].keys()!=e.base.keys():
+        return 0
+    pos = c['pos']
+    if not 0<pos<=st.st_size or (pos==st.st_size and c['stamp']!=st.st_mtime_ns) or boundary(f,pos)!=c['edge']:
+        return 0
+    ledger.rows,ledger.turn,ledger.official = c['rows'],c['turn'],c['official']
+    ledger.previous,ledger.partial = c['previous'],c['partial']
+    ledger.direct,ledger.responses = set(c['direct']),set(c['responses'])
+    e.model,e.base,e.context,e.pending = c['model'],c['base'],c['context'],c['pending']
+    e.previous_input,e.started,e.reset_reason,e.partial = c['prior'],c['started'],c['reason'],c['incomplete']
+    return pos
+
+# Strip only literal image fields, never quoted JSON inside messages or tool results.
+# Decoding multi-MB ASCII images alongside Unicode text widens the whole JSON string.
+_IMAGE = re.compile(rb'"type"\s*:\s*"input_image"\s*,\s*"image_url"\s*:\s*"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]+"')
+
+def token_record(line):
+    if len(line) >= 262144 and b'"image_url"' in line:
+        line = _IMAGE.sub(b'"type":"input_image","image_url":""',line)
+    return json.loads(line)
+
+def watch(path,count,once=False,mode='auto',saved=False):
     identity = pos = None
+    caching = saved is not False
     while True:
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
                 raise ValueError()
-            if identity != (st.st_dev,st.st_ino) or st.st_size < pos:
+            reset = identity != (st.st_dev,st.st_ino) or st.st_size < pos
+            if reset:
                 identity = (st.st_dev,st.st_ino)
-                pos = 0
                 ledger = Ledger(count,mode)
+                pos = resume(ledger,f,st,saved)
+                saved = None
             f.seek(pos)
-            changed = not pos
+            changed = reset
             while f.tell() < st.st_size:
                 line = f.readline(16*1024*1024)
                 if not line.endswith(b'\n'):
@@ -364,7 +378,7 @@ def watch(path,count,once=False,mode='auto'):
                     continue
                 pos = f.tell()
                 try:
-                    o = json.loads(line)
+                    o = token_record(line)
                     stamp = None
                     if o['type'] in ('event_msg','response_item') and isinstance(o.get('timestamp'),str):
                         try:
@@ -372,10 +386,15 @@ def watch(path,count,once=False,mode='auto'):
                         except (ValueError,OverflowError,OSError):
                             pass
                     ledger.add(o['type'],o['payload'],stamp)
+                    del o,line
                     changed = True
                 except (TypeError,KeyError,ValueError,AttributeError,RecursionError):
                     ledger.partial = True
             if changed:
+                if caching:
+                    state = json.dumps(checkpoint(ledger,f,st,pos),separators=(',',':'))
+                    if len(state)<=2*1024*1024:
+                        print('@'+state)
                 print(json.dumps(ledger.report(),separators=(',',':')),flush=True)
         if once or select.select([sys.stdin],[],[],0.8)[0]:
             return
@@ -384,8 +403,21 @@ if __name__ == '__main__':
     session,root,*options = json.loads(base64.b64decode(sys.argv[1]))
     path = transcript(Path.home()/'.codex',session,root)
     blob = sys.stdin.buffer.read(int(sys.argv[2]))
-    split,mode = options or (len(blob),'auto')
-    counts = {'o200k':counter(blob[:split])}
+    split,mode = options[:2] or (len(blob),'auto')
+    saved = False
+    if len(options)>2:
+        size = options[2]
+        saved = json.loads(sys.stdin.buffer.read(size)) if size else None
+    # Reattaching or receiving official-only updates needs no decompression.
+    def lazy_counter(data,name):
+        count = None
+        def size(text):
+            nonlocal count
+            if count is None:
+                count = counter(data,name)
+            return count(text)
+        return size
+    counts = {'o200k':lazy_counter(blob[:split],'o200k')}
     if split < len(blob):
-        counts['cl100k'] = counter(blob[split:],'cl100k')
-    watch(path,counts,len(sys.argv)>3,mode)
+        counts['cl100k'] = lazy_counter(blob[split:],'cl100k')
+    watch(path,counts,len(sys.argv)>3,mode,saved)

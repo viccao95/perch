@@ -135,11 +135,6 @@ extension Model:NSMenuDelegate {
    nc.addObserver(self,selector:#selector(position),name:n,object:nil)
   }
   NotificationCenter.default.addObserver(self,selector:#selector(position),name:NSApplication.didChangeScreenParametersNotification,object:nil)
-  Timer.scheduledTimer(withTimeInterval:0.06,repeats:true){[weak self] _ in
-   guard let self=self,!self.hidden else{return}
-   if (self.panel.isVisible && (self.axObserver==nil || self.counter%8==0)) || self.counter%16==0 {self.position()}
-   self.counter &+= 1
-  }
   position()
   if !p.isVisible && NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").isEmpty {status=tr("等待 Codex","Waiting for Codex")}
  }
@@ -272,6 +267,7 @@ extension Model:NSMenuDelegate {
   let focused=front != nil && (front==codex?.processIdentifier || front==getpid())
   let returning=focused && !lastFocused
   lastFocused=focused
+  if returning {sidebarTimer?.fireDate=Date()}
   if free {
    status=tr("独立浮窗","Floating window")
    if p.frame.width != width {p.setFrame(CGRect(origin:p.frame.origin,size:CGSize(width:width,height:p.frame.height)),display:true)}

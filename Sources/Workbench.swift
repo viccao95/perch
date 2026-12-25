@@ -21,7 +21,7 @@ func action(_ place:Place,_ args:[String:String])throws->Answer{
  if place.remote {
   p.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
   p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7",Workspace.hostName,"/usr/bin/python3 -I -B -"]
- }else{p.executableURL=URL(fileURLWithPath:"/usr/bin/python3");p.arguments=["-I","-B","-"]}
+ }else{TokenPython.configure(p,arguments:["-"])}
  p.standardInput=writer;p.standardOutput=reader;p.standardError=FileHandle.nullDevice
  try p.run()
  let payload=script

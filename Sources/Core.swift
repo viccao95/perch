@@ -65,6 +65,7 @@ struct Entry:Identifiable {
  var resultKey:Int?
  var observedDuring:String?
  var relayID:String?
+ var processID:String?
  var childID:String?,childEvent:String?,childName:String?
  var finishedAt:Double?
  var omittedParts=0
@@ -73,10 +74,11 @@ struct Entry:Identifiable {
  var isModelCall:Bool {kind == .tool && id.hasPrefix("tool/") && detail?.source=="Codex"}
  var input:String {detail?.input ?? cmd}
  var noMatch:Bool {kind == .terminal && status=="1" && CommandRisk.endsWithSearch(cmd)}
- var failed:Bool {!running && !noMatch && !["0","completed","success","succeeded","recorded"].contains(status.lowercased())}
+ var failed:Bool {status != "0" && !running && !noMatch && !["0","completed","success","succeeded","recorded"].contains(status.lowercased())}
  var resultLabel:String {
+  if processID != nil && status=="recorded" {return tr("未收到退出码","Exit unavailable")}
   if status==tr("等待记录","Awaiting history"){return status}
-  if running {return "LIVE · "+elapsed}
+  if running {return elapsed.isEmpty ? "LIVE":"LIVE · "+elapsed}
   if noMatch {return "exit 1 · "+tr("未匹配","No match")}
   if detail==nil {return "exit "+status}
   return (failed ? tr("失败","Failed") : tr("已记录","Recorded"))+(elapsed.isEmpty ? "":" · "+elapsed)
@@ -221,13 +223,15 @@ final class Log {
    } else {result=ActivityMask.pretty(raw)}
    let detail=ActivityDetail(kind:.tool,name:info.name,input:info.input,output:result,source:info.source)
    let elapsed=first.started.flatMap{start in date.map{String(format:"%.2fs",max(0,$0.timeIntervalSince1970-start))}} ?? ""
-   var entry=Entry(id:first.id,time:first.time,cmd:info.name,output:"",cwd:"",status:"recorded",elapsed:elapsed,trace:first.trace,started:first.started,detail:detail)
+   let missing=type=="custom_tool_call_output" && result.hasPrefix("failed to spawn code-mode host ") && result.hasSuffix("host executable was not found")
+   var entry=Entry(id:first.id,time:first.time,cmd:info.name,output:"",cwd:"",status:missing ? "host_missing":"recorded",elapsed:elapsed,trace:first.trace,started:first.started,detail:detail)
    entry.returnTime=date?.formatted(date:.omitted,time:.standard) ?? ""
    entry.omittedParts=(parts?.count ?? 0)-texts.count+(payload["omitted_parts"] as? Int ?? 0)
    entry.shortened=first.shortened || payload["shortened"] as? Bool==true || (value?.count ?? 0)>16000
    if let index=entries.lastIndex(where:{$0.id==first.id}) {entries[index]=entry}
    else {append(entry)}
    skillReturn(entry,result:result)
+   if let value {trackStream(entry,value)}
    return
   }
   guard let name=payload["name"] as? String,
@@ -241,6 +245,41 @@ final class Log {
   pendingTools[id]=entry
   append(entry)
   if pendingTools.count>64 {finishTools()}
+ }
+ private struct Chunk:Decodable {
+  let chunk_id:String,session_id:Int,output:String
+ }
+ // Only read literal commands from a single call. Never evaluate JavaScript.
+ private func trackStream(_ call:Entry,_ value:String) {
+  guard !call.shortened,value.contains("\"session_id\""),["exec · exec_command","exec · write_stdin"].contains(call.cmd) else{return}
+  let parts=value.split(separator:"\n").compactMap{line -> Chunk? in
+   guard line.first=="{" else{return nil}
+   return try? JSONDecoder().decode(Chunk.self,from:Data(line.utf8))
+  }
+  guard parts.count==1,let part=parts.first,part.session_id>0 else{return}
+  let pid=String(part.session_id)
+  if call.cmd=="exec · write_stdin" {
+   guard let i=entries.lastIndex(where:{$0.processID==pid && $0.running}),
+         entries[i].trace.turn==call.trace.turn else{return}
+   entries[i].output=ActivityMask.text(String((entries[i].output+part.output).suffix(64000)))
+   return
+  }
+  guard !entries.contains(where:{$0.processID==pid && $0.running}),
+        call.input.components(separatedBy:"tools.exec_command").count==2,
+        let match=call.input.firstMatch(of:#/tools\.exec_command\(\s*\{\s*"?cmd"?\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60)\s*[,}]/#) else{return}
+  let literal=String(match.1)
+  let cmd:String
+  if literal.first=="\"" {
+   guard let decoded=try? JSONDecoder().decode(String.self,from:Data(literal.utf8)) else{return}
+   cmd=decoded
+  } else {
+   guard !literal.contains("\\"),!literal.contains("${") else{return}
+   cmd=String(literal.dropFirst().dropLast())
+  }
+  var row=Entry(id:"stream/"+call.id,time:call.time,cmd:cmd,output:part.output,cwd:root,status:"LIVE",elapsed:"",trace:call.trace,started:call.started)
+  row.processID=pid
+  row.observedDuring=call.id
+  append(row)
  }
  private static func operation(_ script:String)->String {
   guard let range=script.range(of:#"\btools\.[a-zA-Z0-9_]+"#,options:.regularExpression) else{return ""}
@@ -269,20 +308,29 @@ final class Log {
   var pending=Data()
   var remaining=size-offset
   while remaining>0 {
-   let bytes=f.readData(ofLength:Int(min(remaining,1<<20)))
-   guard !bytes.isEmpty else{break}
-   remaining-=UInt64(bytes.count)
-   let prior=pending.count
-   pending.append(bytes)
-   guard let last=bytes.lastIndex(of:10) else{continue}
-   let end=prior+last+1
-   ingest(pending.prefix(end))
-   pending=Data(pending.dropFirst(end))
-   offset+=UInt64(end)
+   autoreleasepool {
+    let bytes=f.readData(ofLength:Int(min(remaining,1<<20)))
+    guard !bytes.isEmpty else{remaining=0;return}
+    remaining-=UInt64(bytes.count)
+    // Search only the fresh chunk. Keep a partial record until its newline arrives.
+    guard let end=bytes.range(of:Self.newline,options:.backwards)?.upperBound else{
+     pending.append(bytes);return
+    }
+    let complete=pending.count+end
+    if pending.isEmpty {ingest(bytes.prefix(end))}
+    else {pending.append(bytes.prefix(end));ingest(pending)}
+    pending=Data(bytes.dropFirst(end))
+    offset+=UInt64(complete)
+   }
   }
  }
+ private static let newline=Data([10])
  func ingest(_ data:Data){
-  for row in data.split(separator:10) {
+  var start=data.startIndex
+  while start<data.endIndex {
+   let end=data.range(of:Self.newline,in:start..<data.endIndex)?.lowerBound ?? data.endIndex
+   let row=data[start..<end]
+   start=end+1
    guard let a=try? JSONSerialization.jsonObject(with:Data(row)) as? Obj,let b=a["payload"] as? Obj else{continue}
    if a["type"] as? String=="session_meta",let s=b["cwd"] as? String {root=pathURL(s).resolvingSymlinksInPath().path}
    if ["response_item","perch_skill"].contains(a["type"] as? String ?? "") {
@@ -297,7 +345,10 @@ final class Log {
    let eventTurn=b["turn_id"] as? String
    let ending=["turn_aborted","task_complete","turn_failed"].contains(type)
    if ending,let id=eventTurn,!current.turn.isEmpty,id != current.turn {continue}
-   if type=="task_started" || ending {finishTools()}
+   if type=="task_started" || ending {
+    finishTools()
+    for i in entries.indices where entries[i].processID != nil && entries[i].running {entries[i].status="recorded"}
+   }
    if type=="task_started" {state=tr("任务已开始","Task started")}
    if type=="task_complete" {state=tr("任务完成","Task complete")}
    if type=="turn_aborted" {state=tr("已中断","Interrupted")}
@@ -368,6 +419,17 @@ final class Log {
    if code != nil {
     command.finishedAt=(b["completed_at_ms"] as? Double).map{$0/1000} ?? (duration.isEmpty ? nil:start.map{$0+seconds})
    }
+   let pid=(i["process_id"] as? String) ?? (i["process_id"] as? Int).map(String.init)
+   if let index=entries.lastIndex(where:{row in
+    guard row.processID != nil,row.running,row.trace.turn==command.trace.turn else{return false}
+    return pid != nil ? row.processID==pid : command.matchesRelay(row)
+   }) {
+    let live=entries.remove(at:index)
+    command.relayID=live.id
+    command.observedDuring=live.observedDuring
+    command.started=start ?? live.started
+    if command.output.isEmpty {command.output=live.output}
+   }
    append(command)
    if code==0 {skillRead(command)}
   }
@@ -375,7 +437,7 @@ final class Log {
  private func append(_ entry:Entry) {
   var entry=entry
   // An interval is evidence of timing only. Never pick a parent among concurrent calls.
-  if !entry.isModelCall,pendingTools.count==1,let call=pendingTools.values.first,
+  if entry.observedDuring==nil,!entry.isModelCall,pendingTools.count==1,let call=pendingTools.values.first,
      !entry.trace.turn.isEmpty,entry.trace.turn==call.trace.turn,
      entry.trace.step==call.trace.step,(entry.started ?? .infinity)>=(call.started ?? 0) {
    entry.observedDuring=call.id
@@ -385,13 +447,30 @@ final class Log {
   if entries.count>capacity {entries.removeFirst(entries.count-capacity)}
  }
 }
+enum SidebarCadence {
+ static func canRefresh(waitingForRoute:Bool,remote:Bool)->Bool {
+  !waitingForRoute && !remote
+ }
+ static func needsScan(flow:Bool,age:TimeInterval,offset:UInt64?,size:UInt64?)->Bool {
+  guard flow,age<10,let offset,let size else{return true}
+  return offset != size
+ }
+ static func interval(visible:Bool,focused:Bool,active:Bool,hasObserver:Bool)->TimeInterval {
+  if !visible {return 2}
+  if !focused {return 1}
+  if !hasObserver {return 0.06}
+  return active ? 0.2:0.4
+ }
+}
 struct Feed {
  var url:URL,task:String,state:String,entries:[Entry],points:[HistoryPoint],progress:TurnProgress
+ var offset:UInt64=0
 }
 final class Monitor {
  var logs=[URL:Log]()
- func scan(_ root:URL,_ pinned:URL?=nil)->[Feed] {
-  let dir=fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
+ private var recent=[URL]()
+ func scan(_ root:URL,_ pinned:URL?=nil,directory:URL?=nil)->[Feed] {
+  let dir=directory ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
   let key=URLResourceKey.contentModificationDateKey
   guard let files=fm.enumerator(at:dir,includingPropertiesForKeys:[key],options:[.skipsHiddenFiles]) else{return []}
   var list=[(URL,Date)]()
@@ -399,8 +478,21 @@ final class Monitor {
    if let date=try? u.resourceValues(forKeys:[key]).contentModificationDate {list.append((u,date))}
   }
   var result=[Feed]()
+  if let u=pinned,recent.first != u {
+   recent.removeAll{$0==u};recent.insert(u,at:0)
+   if recent.count>2 {
+    let oldest=recent.removeLast()
+    if let log=logs[oldest] {
+     log.capacity=300
+     if log.entries.count>300 {log.entries=Array(log.entries.suffix(300))}
+    }
+   }
+  }
   if let u=pinned,let idx=list.firstIndex(where:{$0.0.path==u.path}) {list[idx].1=Date.distantFuture}
-  for (url,_) in list.sorted(by:{$0.1>$1.1}).prefix(100) {
+  let candidates=list.sorted(by:{$0.1>$1.1}).prefix(100)
+  let keep=Set(candidates.map{$0.0})
+  logs=logs.filter{keep.contains($0.key)}
+  for (url,_) in candidates {
    let selected=url.path==pinned?.path
    if selected,let cached=logs[url],cached.capacity<3200,cached.offset>0 {logs[url]=nil}
    let log=logs[url] ?? Log()
@@ -411,10 +503,11 @@ final class Monitor {
     log.root=pathURL(s).resolvingSymlinksInPath().path;logs[url]=log
    }
    guard selected || inside(log.root,root.path) else{continue}
-   log.capacity=(selected ? 3200:300)
-   log.read(url)
+   log.capacity=selected || (log.capacity==3200 && recent.contains(url)) ? 3200:300
+   // The session menu only needs a title. Catch up from the saved offset on selection.
+   if selected || pinned==nil || log.task.isEmpty {log.read(url)}
    if log.entries.count>log.capacity {log.entries.removeFirst(log.entries.count-log.capacity)}
-   if selected || !log.task.isEmpty || !log.entries.isEmpty {result.append(Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points,progress:log.progress))}
+   if selected || !log.task.isEmpty || !log.entries.isEmpty {result.append(Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points,progress:log.progress,offset:log.offset))}
    if result.count==8 {break}
   }
   return result

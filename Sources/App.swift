@@ -10,6 +10,7 @@ let blue=Color(red:0.16,green:0.44,blue:0.94)
 class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  var panel:SidePanel!,tray:NSStatusItem!,axApp:AXUIElement?,axWindow:AXUIElement?,axObserver:AXObserver?,hot:EventHotKeyRef?
  let quota=QuotaMonitor()
+ let network=HealthMonitor()
  let updates=UpdateCenter()
  var guide:NSWindow?
  let shells=ShellPool()
@@ -21,7 +22,11 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  var jumpLine=0
  let dev=Developer()
  @Published var currentRoute:DesktopRoute?
- var nextRetry:Date?
+ @Published var nextRetry:Date?
+ var awaitingSSH:Bool {
+  if autoProject,case .remote=currentRoute {return true}
+  return false
+ }
  var routeEpoch=0,retries=0,misses=0,probes=0,checkingRoute=false,lastProbe=""
  let diagnostic=CommandLine.arguments.contains("--check-startup")
  let remote=Connection()
@@ -37,7 +42,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   default:return true
   }
  }
- var axPID:pid_t=0,positioning=false,hidden=false,hotOK=false,counter=0,status=tr("等待 Codex","Waiting for Codex"),lastTitle=""
+ var axPID:pid_t=0,positioning=false,hidden=false,hotOK=false,status=tr("等待 Codex","Waiting for Codex"),lastTitle=""
  var left=UserDefaults.standard.bool(forKey:"dockOnLeft")
  @Published var autoProject = !UserDefaults.standard.bool(forKey:"pin")
  var keepVisible = !UserDefaults.standard.bool(forKey:"hideWhenInactive")
@@ -63,24 +68,39 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  @Published var file:URL?; @Published var text=""; @Published var base=""; @Published var diff=""; @Published var showDiff=false; @Published var external=false; @Published var tick=0; @Published var files=true
  @Published var tabs=[URL]()
  @Published var live=[Entry]()
- @Published var demo:Entry?
  @Published var demoRunning=false
+ @Published var testStatus=""
  func testStream(){
   guard let root=active,!demoRunning,let relay=Bundle.main.url(forResource:"relay",withExtension:"py") else{return}
-  setAutomatic(false);session=nil;demo=nil
-  let proc=Process(),pipe=Pipe()
-  let command=tr("for step in 1 2 3 4; do echo \"实时输出 $step / 4\"; sleep 1; done; echo 测试完成","for step in 1 2 3 4; do echo \"Live output $step / 4\"; sleep 1; done; echo Test complete")
-  proc.currentDirectoryURL=root;proc.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-  proc.arguments=["-I",relay.path,"run","/bin/zsh","perch-test",command]
-  proc.standardOutput=pipe;proc.standardError=pipe
+  let proc=Process()
+  let command=tr("for step in 1 2 3 4; do echo \"实时输出 $step / 4\"; sleep 1; done","for step in 1 2 3 4; do echo \"Live output $step / 4\"; sleep 1; done")
+  proc.currentDirectoryURL=root
+  TokenPython.configure(proc,arguments:[relay.path,"run","/bin/zsh","perch-test",command])
+  proc.standardOutput=FileHandle.nullDevice
+  proc.standardError=FileHandle.nullDevice
   proc.terminationHandler={ p in
-   let output=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
    DispatchQueue.main.async {
+    let ok=p.terminationStatus==0 && self.testStatus.contains("/ 4")
+    self.testStatus=ok ? tr("实时输出测试通过","Live output verified"):
+     p.terminationStatus==69 ? tr("本机 Python 不可用","Local Python unavailable"):
+     tr("未收到实时输出","No live output received")
     self.demoRunning=false
-    if root==self.active {self.demo=Entry(id:"test",time:tr("测试","Test"),cmd:command,output:output,cwd:root.path,status:String(p.terminationStatus),elapsed:tr("测试","Test"))}
+    DispatchQueue.main.asyncAfter(deadline:.now()+4){
+     if !self.demoRunning {self.testStatus=""}
+    }
    }
   }
-  do {try proc.run();demoRunning=true}catch{_=askLocal(tr("无法启动测试","Could not start test"),error.localizedDescription)}
+  do {
+   try proc.run()
+   demoRunning=true
+   testStatus=tr("正在测试实时输出…","Testing live output…")
+   Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] timer in
+    guard let self,self.demoRunning else{timer.invalidate();return}
+    if let line=readLive(root,"perch-test",exact:true).first(where:{$0.id=="live-\(proc.processIdentifier)"})?.output.split(separator:"\n").last {
+     self.testStatus=String(line)
+    }
+   }
+  }catch{_=askLocal(tr("无法启动测试","Could not start test"),error.localizedDescription)}
  }
  var buffers=[URL:Buffer](),views=[URL:NSScrollView]()
  var anyDirty:Bool {tabs.contains{changed($0)}}
@@ -90,10 +110,15 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  var dirty:Bool {!text.utf8.elementsEqual(base.utf8)}
  var feed:Feed? {session == nil ? feeds.first:feeds.first{$0.url==session}}
  var showNetwork=CommandLine.arguments.contains("--show-network")
- func applicationDidFinishLaunching(_ notification:Notification){
-  prepareStream()
-  Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] _ in
-   guard let self=self,self.panel?.isVisible==true,self.page != 4,self.extra==0,let root=self.active else{return}
+ private var relayEvents:DispatchSourceFileSystemObject?
+ private var lastRelayRead=0.0
+ private var lastRouteRead=0.0,lastPosition=0.0,lastRefresh=0.0,lastScan=0.0
+ var sidebarTimer:Timer?
+ private func updateLive(){
+   let now=ProcessInfo.processInfo.systemUptime
+   guard now-lastRelayRead>=0.08 else{return}
+   lastRelayRead=now
+   guard self.panel?.isVisible==true,self.page != 4,self.extra==0,let root=self.active else{return}
    let items=readLive(root,self.session?.lastPathComponent)
    if let url=self.session, !items.isEmpty || !self.live.isEmpty {
     // Sync the selected transcript before assigning a new command to a progress step.
@@ -104,7 +129,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
       log.read(url)
       guard inside(log.root,root.path) else{return}
       self.monitor.logs[url]=log
-      let fresh=Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points,progress:log.progress)
+      let fresh=Feed(url:url,task:log.task,state:log.state,entries:log.entries,points:log.points,progress:log.progress,offset:log.offset)
       DispatchQueue.main.async {
        guard self.session==url,self.active==root,self.page != 4 else{return}
        self.feeds.removeAll{$0.url==url};self.feeds.insert(fresh,at:0)
@@ -114,7 +139,46 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
      return
     }
    }
-   if !items.isEmpty || !self.live.isEmpty {self.live=items}
+   // A quiet command only needs a new elapsed label once per second.
+   if !items.elementsEqual(live,by:{$0.id==$1.id && $0.output==$1.output && $0.elapsed.prefix(while:{$0 != "."})==$1.elapsed.prefix(while:{$0 != "."})}) {live=items}
+  }
+ // One fallback timer. Window notifications and atomic relay writes still wake us immediately.
+ private func pulse(){
+  let now=ProcessInfo.processInfo.systemUptime
+  if !hidden && (now-lastPosition>=0.8 || axObserver==nil) {lastPosition=now;position()}
+  let visible=panel.isVisible && !hidden
+  let active = !live.isEmpty || (page==4 ? dev.progress.phase == .active:feed?.progress.phase == .active)
+  let delay=SidebarCadence.interval(visible:visible,focused:lastFocused,active:active,hasObserver:axObserver != nil)
+  if now-lastRouteRead>=0.18 {
+   lastRouteRead=now
+   pollRoute()
+   if visible && (relayEvents==nil || !live.isEmpty || now-lastRelayRead>=1) {updateLive()}
+  }
+  if visible && extra==0 && now-lastRefresh >= (page==4 || !lastFocused ? 6:2) {
+   lastRefresh=now
+   if page != 4 {
+    // A quiet local Flow only needs periodic Git and session-menu reconciliation.
+    let flow=page==3 && followingLocal && file==nil
+    let size=flow ? session.flatMap{(try? fm.attributesOfItem(atPath:$0.path)[.size] as? NSNumber)?.uint64Value}:nil
+    if SidebarCadence.needsScan(flow:flow,age:now-lastScan,offset:feed?.offset,size:size) {refresh()}
+   }
+   else if dev.chosen != nil {
+    if dev.section==2 && remote.loaded != nil {remote.query(quiet:true)}
+    if dev.section==1 {dev.refreshFolder()}
+   }
+  }
+  let timer=Timer.scheduledTimer(withTimeInterval:delay,repeats:false){[weak self] _ in self?.pulse()}
+  timer.tolerance=delay*0.1
+  sidebarTimer=timer
+ }
+ func applicationDidFinishLaunching(_ notification:Notification){
+  prepareStream()
+  let fd=Darwin.open(streamDir.path,O_EVTONLY|O_CLOEXEC|O_NOFOLLOW)
+  if fd>=0 {
+   let events=DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:.write,queue:.main)
+   events.setEventHandler{[weak self] in self?.updateLive()}
+   events.setCancelHandler{Darwin.close(fd)}
+   relayEvents=events;events.resume()
   }
   let paths=UserDefaults.standard.stringArray(forKey:"roots") ?? []
   roots=paths.map{URL(fileURLWithPath:$0).resolvingSymlinksInPath()}.filter{fm.fileExists(atPath:$0.path)}
@@ -122,7 +186,8 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   if CommandLine.arguments.contains("--show-git") {page=1;files=false;rail=false}
   if CommandLine.arguments.contains("--show-activity") {page=3;files=false;rail=false}
   boot()
-  startFollowing()
+  pulse()
+  network.start(self)
   startSetup()
   if CommandLine.arguments.contains("--request-accessibility") {
    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -143,14 +208,6 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
     }
    }
   }
-  Timer.scheduledTimer(withTimeInterval:6,repeats:true){[weak self] _ in
-   guard let self=self,self.panel.isVisible,self.page==4,self.extra==0,self.dev.chosen != nil else{return}
-   if self.dev.section==2 && self.remote.loaded != nil {self.remote.query(quiet:true)}
-   if self.dev.section==1 {self.dev.refreshFolder()}
-  }
-  Timer.scheduledTimer(withTimeInterval:2,repeats:true){[weak self] _ in
-   if let self=self,self.panel.isVisible,self.page != 4,self.extra==0 {self.refresh()}
-  }
  }
  func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
   if !hidden && !free {position()}
@@ -160,7 +217,8 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  func canLeave()->Bool {if dev.saving {return false};if shells.tabs.contains(where:{!$0.status.hasPrefix(tr("已退出","Exited"))}) && !askLocal(tr("关闭全部终端？","Close all terminals?"),tr("将结束 ","This will end ")+String(shells.tabs.count)+tr(" 个终端会话。"," terminal sessions."),tr("退出","Quit")){return false};if dev.hasDrafts && !askLocal(tr("放弃开发机草稿？","Discard remote draft?"),((dev.dirty ? [dev.file]:[])+dev.drafts.values.map{$0.path}).joined(separator:"\n"),tr("放弃","Discard")){return false};return !anyDirty || askLocal(tr("放弃未保存的修改？","Discard unsaved changes?"),tabs.filter{changed($0)}.map{$0.path}.joined(separator:"\n"),tr("放弃修改","Discard changes"))}
  var followingLocal:Bool {if case .local=currentRoute {return autoProject && session != nil};return false}
  func refresh(){
-  if busy{return};busy=true
+  guard !busy,SidebarCadence.canRefresh(waitingForRoute:waitingForRoute,remote:page==4) else{return}
+  busy=true;lastScan=ProcessInfo.processInfo.systemUptime
   let paths=roots,root=active,current=file,pinned=session,follow=followingLocal,gitView=page==1
   worker.async {
    let chosen=follow ? root.map{[$0]} ?? []:paths
@@ -191,7 +249,8 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
     self.busy=false
     guard paths==self.roots,root==self.active,pinned==self.session,follow==self.followingLocal,gitView==(self.page==1) else{self.refresh();return}
     if self.repos != repositories {self.repos=repositories}
-    self.feeds=fs;self.tick+=1
+    if !self.feeds.elementsEqual(fs,by:{$0.url==$1.url && $0.offset==$1.offset && $0.entries.count==$1.entries.count}) {self.feeds=fs}
+    if self.page==0 {self.tick+=1}
     if current != nil && self.file==current {
      if let d=disk,!self.dirty,!self.base.utf8.elementsEqual(d.utf8){self.base=d;self.text=d}
      self.external=disk == nil || !(disk?.utf8.elementsEqual(self.base.utf8) ?? false)
@@ -200,7 +259,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   }
  }
  func select(_ u:URL?){
-  if active != u {setAutomatic(false);active=u;session=nil;feeds=[];live=[];demo=nil}
+  if active != u {setAutomatic(false);active=u;session=nil;feeds=[];live=[]}
   UserDefaults.standard.set(roots.map{$0.path},forKey:"roots");refresh()
  }
  @objc func add(){

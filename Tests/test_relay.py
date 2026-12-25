@@ -23,7 +23,9 @@ class ListenerTests(unittest.TestCase):
             with lock.open("wb") as f:
                 self.assertEqual(relay.hook(event), {})
                 fcntl.flock(f, fcntl.LOCK_EX)
-                self.assertIn("updatedInput", relay.hook(event)["hookSpecificOutput"])
+                with patch.object(relay.sys, "executable", "/Library/Developer/CommandLineTools/usr/bin/python3"):
+                    command=relay.hook(event)["hookSpecificOutput"]["updatedInput"]["command"]
+                    self.assertTrue(command.startswith(relay.sys.executable + " -I "))
                 self.assertEqual(relay.hook(dict(event, tool_input={"command":"echo demo","tty":True})), {})
                 flag.unlink()
                 self.assertEqual(relay.hook(event), {})

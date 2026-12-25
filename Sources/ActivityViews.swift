@@ -261,16 +261,19 @@ struct ActivityOverview:View {
  let summary:FlowSummary
  @Binding var developer:Bool
  let pinned:String?
+ let glance:Bool
  @State private var panel=0
+ @State private var collapsed=false
  private var checks:TurnVerification {summary.verification}
  private var hasChecks:Bool {!checks.history.isEmpty}
  private var showOutcome:Bool {
   if summary.phase == .active {return checks.stale && row?.running != true}
-  return summary.phase == .completed && checks.title != nil && (checks.edit != nil || summary.failed==0 || checks.history.last?.id==summary.lastShell?.id)
+  return summary.phase == .completed && checks.title != nil && (summary.testResult != nil || checks.edit != nil || summary.failed==0 || checks.history.last?.id==summary.lastShell?.id)
  }
  private var row:Entry? {summary.current}
  private var tint:Color {
   if showOutcome && (checks.stale || checks.noTests || checks.edit != nil && checks.test==nil) {return .orange}
+  if summary.testResult != nil {return .green}
   if summary.phase == .failed || summary.phase == .aborted || (summary.ended && summary.failed>0) {return .orange}
   return summary.ended ? (summary.testResult != nil ? .green:.secondary):blue
  }
@@ -284,16 +287,16 @@ struct ActivityOverview:View {
   }
  }
  private var heading:String {
-  if !summary.ended,checks.retryFailure != nil,row?.id==checks.test?.id {return tr("正在复测","Rerunning tests")}
+  if !summary.ended,let test=checks.test,test.running,row?.id==test.id {
+   return checks.retryFailure != nil ? tr("正在复测","Rerunning tests"):tr("正在运行测试","Running tests")
+  }
   if showOutcome,let title=checks.title {
-   if !checks.stale,checks.build?.failed != true,checks.commit?.failed != true,
-      let test=checks.test,let count=TurnVerification.count(test),count>0 {
-    return tr("\(count) 项测试通过",count==1 ? "1 test passed":"\(count) tests passed")
+   if let result=summary.testResult {
+    return result+(checks.recovered ? tr(" · 已恢复"," · Recovered"):"")
    }
    return title
   }
   if summary.ended {
-   if summary.phase == .completed,let result=summary.testResult {return result}
    if summary.failed>0 {return tr("有 \(summary.failed) 条失败记录",summary.failed==1 ? "1 failed event":"\(summary.failed) failed events")}
    if summary.phase != .completed {return tr("执行未完成","Work interrupted")}
    if summary.total==0 {return tr("未记录工具活动","No activity recorded")}
@@ -329,6 +332,10 @@ struct ActivityOverview:View {
   if row.kind == .terminal {return row.cmd}
   return row.actionSource
  }
+ private var progressLabel:String {
+  guard glance,!summary.ended,checks.test?.id==row?.id,let p=checks.testProgress else{return ""}
+  return " · \(p.step) / \(p.total)"
+ }
  private var card:some View {
   Button{
    if showOutcome {panel=panel==0 ? 1:0}
@@ -336,7 +343,7 @@ struct ActivityOverview:View {
   }label:{
    VStack(alignment:.leading,spacing:4){
     HStack(spacing:4){
-     Text(verbatim:heading).foregroundStyle(showOutcome && (checks.stale || checks.noTests) ? Color.orange:Color.primary).font(.system(size:17,weight:.semibold)).lineLimit(2)
+     Text(verbatim:heading+progressLabel).foregroundStyle(showOutcome && (checks.stale || checks.noTests) ? Color.orange:Color.primary).font(.system(size:glance ? 19:17,weight:.semibold)).lineLimit(2)
      Spacer(minLength:0)
      if row != nil {Image(systemName:showOutcome && panel != 0 ? "chevron.down":"chevron.right").font(.caption2).foregroundStyle(.secondary)}
     }
@@ -411,24 +418,58 @@ struct ActivityOverview:View {
    }
   }.font(.system(size:11.5))
  }
- private func resource(_ kind:ActivityKind,_ title:String,_ entries:[(String,Entry)],count:Int?=nil)->some View {
-  let names=entries.map{$0.0}.joined(separator:"  ·  ")
-  let label=HStack(spacing:3){
-   Image(systemName:kind.icon).foregroundStyle(blue)
-   Text(title).fontWeight(.medium)
-   Text(String(count ?? entries.count)).foregroundStyle(.secondary).monospacedDigit()
-  }.font(.system(size:11)).lineLimit(1).minimumScaleFactor(0.8)
-   .frame(maxWidth:.infinity,minHeight:24).contentShape(Rectangle())
-   .accessibilityLabel(title+" · "+names)
-  return Group{
-   if entries.count>1 {
-    Menu {
-     ForEach(entries.indices,id:\.self){i in Button(entries[i].0){inspect(entries[i].1)}}
-    }label:{label}.menuStyle(.borderlessButton).menuIndicator(.hidden)
-   }else if let item=entries.first {
-    Button{inspect(item.1)}label:{label}.buttonStyle(.plain)
+ @ViewBuilder private func resource(_ kind:ActivityKind,_ title:String,_ items:[(String,String,Entry)])->some View {
+  if glance,kind != .agent,items.count>1 {
+   resourceLine(kind,title,[items[0]])
+   resourceLine(kind,title,Array(items.dropFirst()))
+  }else{resourceLine(kind,title,items)}
+ }
+ private func resourceLine(_ kind:ActivityKind,_ title:String,_ items:[(String,String,Entry)])->some View {
+  Group {
+   if let first=items.first {
+    let label=HStack(spacing:4){
+     if !glance {Image(systemName:kind.icon).frame(width:14).foregroundStyle(.secondary)}
+     Text(verbatim:title+" · "+first.0).truncationMode(.middle)
+     if items.count>1 {Text("+\(items.count-1)").foregroundStyle(.secondary).fixedSize()}
+     Spacer(minLength:2)
+     Text(verbatim:(first.2.childEvent=="completed" ? "✓ ":"")+first.1).foregroundStyle(first.2.failed ? Color.red:first.2.childEvent=="completed" ? .green:.secondary)
+      .minimumScaleFactor(0.85)
+    }.font(.system(size:glance ? 13:11.5)).frame(maxWidth:.infinity,minHeight:glance ? 29:21).contentShape(Rectangle())
+    Group {
+     if items.count>1 {
+      Menu {
+       ForEach(items.indices,id:\.self){i in
+        Button(items[i].0+" · "+items[i].1){inspect(items[i].2)}
+       }
+      }label:{label}.menuStyle(.borderlessButton).menuIndicator(.hidden)
+     }else{
+      Button{inspect(first.2)}label:{label}.buttonStyle(.plain)
+     }
+    }.help(items.map{$0.0+" · "+$0.1}.joined(separator:"\n"))
+     .accessibilityIdentifier("perch.resource."+kind.rawValue)
    }
-  }.help(names).accessibilityIdentifier("perch.resource."+kind.rawValue)
+  }
+ }
+ @ViewBuilder private var caseRows:some View {
+  let cases=checks.cases
+  if !cases.isEmpty,let test=checks.test {
+   Divider().padding(.vertical,2)
+   ForEach(cases,id:\.id){item in
+    let style:(String,String,Color)=switch item.state {
+     case .passed:(tr("通过","Passed"),"checkmark.circle",.green)
+     case .recovered:(tr("复测通过","Retry passed"),"checkmark.circle",.green)
+     case .failed:(tr("失败","Failed"),"xmark.circle",.red)
+     case .running:(tr("正在运行","Running"),"clock",blue)
+    }
+    Button{inspect(test)}label:{
+     HStack{
+      Text(verbatim:item.name).truncationMode(.middle)
+      Spacer(minLength:2)
+      Label(style.0,systemImage:style.1).foregroundStyle(style.2).fixedSize()
+     }.font(.system(size:glance ? 13:11.5)).frame(height:glance ? 28:20).contentShape(Rectangle())
+    }.buttonStyle(.plain).help(item.id).accessibilityIdentifier("perch.test.case")
+   }
+  }
  }
  var body:some View {
   VStack(alignment:.leading,spacing:3){
@@ -437,6 +478,12 @@ struct ActivityOverview:View {
     Text(status).fixedSize()
     if let row,!summary.ended,!row.elapsed.isEmpty {Text(row.elapsed).monospacedDigit().lineLimit(1)}
     Spacer(minLength:0)
+    if !developer && !glance && (!summary.skills.isEmpty || !summary.servers.isEmpty || !summary.agents.isEmpty || checks.test != nil) {
+     Button{collapsed.toggle()}label:{
+      Image(systemName:collapsed ? "chevron.down":"chevron.up").frame(width:20,height:20)
+     }.buttonStyle(.plain).accessibilityLabel(collapsed ? tr("展开摘要","Expand summary"):tr("收起摘要","Collapse summary"))
+      .accessibilityIdentifier("perch.summary.toggle")
+    }
     Button{developer.toggle()}label:{
      Label(developer ? tr("开发者","Developer"):tr("时间线","Timeline"),systemImage:developer ? "chevron.left.forwardslash.chevron.right":"list.bullet")
       .padding(.horizontal,7).padding(.vertical,3).background(Color.secondary.opacity(0.11),in:Capsule())
@@ -450,7 +497,7 @@ struct ActivityOverview:View {
    } else {
     card
     if !summary.ended,let test=checks.test,test.id==row?.id,test.running {
-     if let progress=checks.testProgress {
+     if !glance,let progress=checks.testProgress {
       HStack {
        ProgressView(value:Double(progress.step),total:Double(progress.total)).progressViewStyle(.linear)
        Text("\(progress.step) / \(progress.total)").monospacedDigit().font(.caption)
@@ -468,21 +515,20 @@ struct ActivityOverview:View {
       Label(tr("查看失败记录 · \(summary.failed)","Failed events · \(summary.failed)"),systemImage:"exclamationmark.circle").font(.system(size:11.5))
      }.buttonStyle(.plain).foregroundStyle(.orange).accessibilityIdentifier("perch.check.failures")
     }
-    if !summary.skills.isEmpty || !summary.agents.isEmpty || !summary.servers.isEmpty {
+    if (glance || !collapsed) && (!summary.skills.isEmpty || !summary.agents.isEmpty || !summary.servers.isEmpty) {
      Divider().padding(.vertical,3)
-     HStack(spacing:4){
-      resource(.skill,"Skill",summary.skills.map{($0.cmd+" · "+($0.skill?.status ?? ""),$0)})
-      resource(.mcp,"MCP",summary.servers.map{($0.name+" ×"+String($0.count),$0.row)},count:summary.servers.reduce(0){$0+$1.count})
-      resource(.agent,tr("子任务","Agents"),summary.agents.map{agent in
-      let state=["started":tr("已启动","Started"),"completed":tr("已完成","Completed"),"interacted":tr("交互","Updated")][agent.row.childEvent ?? ""] ?? agent.row.actionTitle
-      return (agent.name+" · "+state,agent.row)
+     resource(.skill,tr("技能","Skill"),summary.skills.map{($0.cmd,$0.skill?.status ?? "",$0)})
+     resource(.mcp,"MCP",summary.servers.map{($0.name,$0.operation,$0.row)})
+     resource(.agent,tr("子任务","Agent"),summary.agents.map{agent in
+      let state=["started":tr("已启动","Started"),"completed":tr("已完成","Completed"),"interacted":tr("已更新","Updated"),"failed":tr("失败","Failed"),"aborted":tr("已中断","Interrupted"),"stopped":tr("已停止","Stopped")][agent.row.childEvent ?? ""] ?? agent.row.actionTitle
+      return (agent.name,state,agent.row)
      })
-     }
     }
+    if glance || !collapsed {caseRows}
    }
-  }.onChange(of:row?.trace.turn){_,_ in panel=0}
+  }.onChange(of:row?.trace.turn){_,_ in panel=0;collapsed=false}
    .onChange(of:developer){_,_ in panel=0}
-   .lineLimit(1).padding(.horizontal,11).padding(.vertical,6)
+   .lineLimit(1).padding(.horizontal,glance ? 14:11).padding(.vertical,glance ? 12:6)
    .overlay(alignment:.bottom){Divider()}
  }
 }

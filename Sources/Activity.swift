@@ -216,6 +216,10 @@ extension Entry {
     if let i=matches.min(by:{abs((remaining[$0].started ?? 0)-start)<abs((remaining[$1].started ?? 0)-start)}) {
      let packet=remaining.remove(at:i)
      event.relayID=packet.id
+     if event.processID != nil {
+      event.status=packet.status
+      event.elapsed=packet.elapsed
+     }
      if packet.output.count>event.output.count {event.output=packet.output}
     }
    }
@@ -233,10 +237,10 @@ extension Entry {
 
 // Decode only the complete command emitted by our shlex.join hooks. Never run it.
 enum RelayCommand {
- private static let prefix=try! NSRegularExpression(pattern:#"\A/usr/bin/python3 -I (?:'[^']+/Perch\.app/Contents/Resources/relay\.py'|/[\w./-]+/Perch\.app/Contents/Resources/relay\.py) run-hook /bin/(?:zsh|bash|sh) [a-fA-F0-9-]{36} "#)
+ private static let prefix=try! NSRegularExpression(pattern:#"\A(?:/Library/Developer/CommandLineTools)?/usr/bin/python3 -I (?:'[^']+/Perch\.app/Contents/Resources/relay\.py'|/[\w./-]+/Perch\.app/Contents/Resources/relay\.py) run-hook /bin/(?:zsh|bash|sh) [a-fA-F0-9-]{36} "#)
  private static let remote=try! NSRegularExpression(pattern:#"\A/usr/bin/python3 -I -B /[\w./-]+/\.local/share/(?:perch|codex-companion)/bridge\.py (?:[A-Za-z0-9+/]+=* )?relay-hook [a-fA-F0-9-]{36} "#)
  static func original(_ text:String)->String {
-  guard text.hasPrefix("/usr/bin/python3 -I ") else{return text}
+  guard text.hasPrefix("/usr/bin/python3 -I ") || text.hasPrefix("/Library/Developer/CommandLineTools/usr/bin/python3 -I ") else{return text}
   let pattern=text.hasPrefix("/usr/bin/python3 -I -B ") ? remote:prefix
   guard let match=pattern.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
         let range=Range(match.range,in:text) else{return text}
@@ -307,6 +311,7 @@ extension Entry {
    case "fetch_workflow_run_jobs","list_jobs_for_workflow_run":return tr("查询工作流任务","Check workflow jobs")
    case "fetch_commit_workflow_runs","list_workflow_runs":return tr("查询工作流运行记录","List workflow runs")
    case "get_pull_request","fetch_pull_request":return tr("查看拉取请求","Inspect pull request")
+   case "fetch_commit","get_commit":return tr("查看提交","View commit")
    case "get_issue","fetch_issue":return tr("查看议题","Inspect issue")
    default:return op.replacingOccurrences(of:"_",with:" ")
    }
@@ -334,6 +339,7 @@ extension Entry {
    if words.first=="printf" || words.first=="echo" {return tr("打印终端输出","Print terminal output")}
    return cmd
   case .tool:
+   if status=="host_missing" {return tr("执行组件缺失，命令未启动","Execution host missing · Tool did not start")}
    switch cmd {
    case "exec · exec_command":return tr("调用终端","Invoke terminal")
    case "exec · write_stdin":return tr("与终端进程交互","Interact with process")
@@ -424,14 +430,51 @@ struct TurnVerification {
  private var previousFailure:Entry?
  var retryFailure:Entry? {test?.running==true ? previousFailure:nil}
  var recovered:Bool {test?.status=="0" && previousFailure != nil && !noTests}
+ struct TestCase {
+  enum State {case passed,failed,recovered,running}
+  let id:String,name:String,state:State
+ }
+ var cases:[TestCase] {
+  guard let test,!stale else{return []}
+  let swift=test.cmd.contains("swift test")
+  guard swift || test.cmd.contains(" -m unittest") else{return []}
+  func recent(_ row:Entry)->[TestCase] {
+   var result=[TestCase](),seen=Set<String>()
+   for line in row.output.suffix(4096).split(whereSeparator:{$0.isNewline}).reversed() {
+    let suite:String,name:String,state:TestCase.State
+    if !swift {
+     guard let m=line.wholeMatch(of:#/(\w+) \(([\w.]+)\) \.\.\. *(ok|FAIL|ERROR)?/#) else{continue}
+     name=String(m.1);suite=String(m.2)
+     state=m.3==nil ? .running:m.3=="ok" ? .passed:.failed
+    }else if let m=line.wholeMatch(of:#/Test Case '-\[([\w.]+) (\w+)\]' (passed|failed|started)(?: \([\d.]+ seconds?\))?\.?/#) {
+     suite=String(m.1);name=String(m.2)
+     state=m.3=="passed" ? .passed:m.3=="failed" ? .failed:.running
+    }else if let progress=Self.progress(line),let split=progress.path.lastIndex(of:"/") {
+     suite=String(progress.path[..<split]);name=String(progress.path[progress.path.index(after:split)...]);state = .running
+    }else{continue}
+    let id=suite+"/"+name
+    guard seen.insert(id).inserted else{continue}
+    if state == .running && (!row.running || !result.isEmpty) {continue}
+    result.append(TestCase(id:id,name:name,state:state))
+    if result.count==3 {break}
+   }
+   return result
+  }
+  let current=recent(test)
+  let failures=Set((previousFailure.map(recent) ?? []).filter{$0.state == .failed}.map(\.id))
+  return current.reversed().map{item in
+   item.state == .passed && failures.contains(item.id) ? TestCase(id:item.id,name:item.name,state:.recovered):item
+  }
+ }
+ private static func progress(_ line:Substring)->(step:Int,total:Int,path:Substring)? {
+  guard let m=line.wholeMatch(of:#/\[(\d+)/(\d+)\] Testing (.+)/#),
+        let step=Int(m.1),let total=Int(m.2),step>0,step<=total else{return nil}
+  return (step,total,m.3)
+ }
  var testProgress:(step:Int,total:Int)? {
-  guard let test,test.running,test.cmd.hasPrefix("swift test") else{return nil}
+  guard let test,test.running,test.cmd.contains("swift test") else{return nil}
   for line in test.output.suffix(2048).split(whereSeparator:{$0.isNewline}).reversed() {
-   let parts=line.split(separator:" ",maxSplits:2)
-   guard parts.count==3,parts[1]=="Testing",parts[0].first=="[",parts[0].last=="]" else{continue}
-   let pair=parts[0].dropFirst().dropLast().split(separator:"/",omittingEmptySubsequences:false)
-   guard pair.count==2,let step=Int(pair[0]),let total=Int(pair[1]),step>0,step<=total else{return nil}
-   return (step,total)
+   if let value=Self.progress(line) {return (value.step,value.total)}
   }
   return nil
  }
@@ -473,9 +516,21 @@ struct TurnVerification {
  static func classify(_ row:Entry)->Check? {
   if row.kind == .file {return !row.failed && !row.running ? .edit:nil}
   guard row.kind == .terminal,!row.cmd.hasPrefix("cat "),!row.cmd.hasPrefix("git status"),row.running || Int(row.status) != nil,
-        !row.cmd.contains("[redacted]"),row.cmd.count<16000,
-        row.cmd.rangeOfCharacter(from:CharacterSet(charactersIn:";&|<>$`\n\\#"))==nil else{return nil}
-  let args=row.cmd.split(whereSeparator:{$0.isWhitespace})
+        row.cmd.utf8.count<16000,!row.cmd.contains("[redacted]") else{return nil}
+  var raw=row.cmd[...]
+  if raw.hasPrefix("env ") {raw=raw.dropFirst(4)}
+  // Only strip plain assignments. Never expand shell expressions.
+  while let space=raw.firstIndex(of:" "),raw[..<space].contains("="),
+        raw[..<space].wholeMatch(of:#/[A-Za-z_]\w*=(?:[\w./:+-]|\$PATH|\$\{PATH\})*/#) != nil {
+   raw=raw[space...].drop(while:{$0==" "})
+  }
+  if raw.contains(" -c "),let wrapped=raw.wholeMatch(of:#/(?:/bin/)?(?:sh|bash|zsh) -c '([^']+)'/#) {
+   raw=wrapped.1
+  }
+  guard raw.rangeOfCharacter(from:CharacterSet(charactersIn:";&|<>$\u{60}\n\\#"))==nil else{return nil}
+  var args=raw.split(whereSeparator:{$0.isWhitespace})
+  guard let first=args.first else{return nil}
+  if first.hasPrefix("/") {args[0]=first.split(separator:"/").last ?? first}
   guard let exe=args.first,["swift","npm","pnpm","yarn","bash","python","python3","pytest","go","cargo","git"].contains(exe),
         !args.dropFirst().contains(where:{["-h","--help","help","--version","--dry-run","--list-tests","--list","--show-bin-path","--collect-only","--co","--no-run","list","--describe-type"].contains($0)}) else{return nil}
   switch args.prefix(2).joined(separator:" ") {
@@ -522,6 +577,10 @@ struct FlowSummary {
  struct Resource:Identifiable {
   let id:String,name:String,row:Entry
   var count=1
+  var operation:String {
+   let action=["fetch_workflow_run_jobs","list_jobs_for_workflow_run","fetch_commit_workflow_runs","list_workflow_runs"].contains(String(row.cmd.split(separator:".").last ?? "")) ? tr("查询 CI","Check CI"):row.actionTitle
+   return action+(count>1 ? " ×\(count)":"")
+  }
  }
  // Elapsed ticks alone are not evidence of new output.
  struct OutputWatch:Equatable {
@@ -531,6 +590,10 @@ struct FlowSummary {
   guard !ended,let row=current,row.kind == .terminal,row.status=="LIVE" else{return nil}
   return OutputWatch(turn:row.trace.turn,id:row.id,started:row.started,output:row.output)
  }
+ var hasOverview:Bool {
+  !skills.isEmpty || !agents.isEmpty || !servers.isEmpty || !verification.cases.isEmpty
+ }
+ let recentSteps:[Entry]
  let verification:TurnVerification
  let current:Entry?
  let total:Int
@@ -551,26 +614,34 @@ struct FlowSummary {
   let unassigned=records.first?.running==true && records.first?.trace.turn.isEmpty==true
   let trace=unassigned ? Trace():progress.trace
   let turn=trace.turn.isEmpty ? records.first?.trace.turn ?? "":trace.turn
-  let rows=turn.isEmpty ? Array(records.prefix(1)):records.filter{$0.trace.turn==turn}
+  let rows:[Entry]
+  if turn.isEmpty {rows=Array(records.prefix(1))}
+  else if records.indices.allSatisfy({records[$0].trace.turn==turn}) {rows=records}
+  else {rows=records.indices.compactMap{records[$0].trace.turn==turn ? records[$0]:nil}}
+  recentSteps=Array(rows.lazy.filter{$0.kind == .terminal || $0.kind == .file}.prefix(3).reversed())
   verification=TurnVerification(rows)
   phase=unassigned ? .unknown:progress.phase
   context=trace.label
   lastShell=rows.first{$0.kind == .terminal && !$0.running}
+  if phase == .completed,!verification.stale,verification.build?.failed != true,verification.commit?.failed != true,
+     let test=verification.test,let n=TurnVerification.count(test),n>0,
+     !rows.prefix(while:{$0.id != test.id}).contains(where:{$0.failed}) {
+   testResult=tr("\(n) 项测试通过",n==1 ? "1 test passed":"\(n) tests passed")
+  }
   if let shell=lastShell {
    let line=shell.output.suffix(1024).split(separator:"\n").last.map{String($0.prefix(150))} ?? ""
-   if shell.status=="0",shell.actionTitle==tr("运行 Swift 测试","Run Swift tests"),
-      line.range(of:#"^[1-9][0-9]* tests? passed$"#,options:.regularExpression) != nil {
-    testResult=tr(String(line.prefix(while:{$0.isNumber}))+" 项测试通过",line)
-   }
    let text=line.isEmpty || testResult != nil ? shell.cmd:line
    lastResult=tr("最后命令","Last command")+" · "+shell.resultLabel+" · "+text
   }else{lastResult=trace.title}
   total=turn.isEmpty ? 0:rows.count
-  current=rows.first{$0.running && !$0.isModelCall} ?? rows.first{$0.running} ?? rows.first
-  notice=showNotice ? Self.attention(rows,active:phase == .active):nil
-  skills=rows.filter{$0.skill != nil}
+  var running:Entry?,wrapper:Entry?,skillRows=[Entry]()
   var seen=Set<String>(),indexes=[String:Int]()
   for row in rows {
+   if running==nil,row.running {
+    if !row.isModelCall {running=row}
+    else if wrapper==nil {wrapper=row}
+   }
+   if row.skill != nil {skillRows.append(row)}
    if row.failed {failures.append(row)}
    switch row.kind {
    case .terminal:commands+=1
@@ -581,15 +652,21 @@ struct FlowSummary {
     if row.childEvent=="completed" {completed+=1}
     if ["failed","aborted","stopped"].contains(row.childEvent ?? "") && !row.failed {failures.append(row)}
    case .mcp:
-    let name=row.mcpService
-    if let index=indexes[name] {servers[index].count+=1}
-    else {indexes[name]=servers.count;servers.append(Resource(id:name,name:name,row:row))}
+    let name=row.mcpService,key=name+"\u{0}"+row.cmd
+    if let index=indexes[key] {servers[index].count+=1}
+    else {indexes[key]=servers.count;servers.append(Resource(id:key,name:name,row:row))}
    default:break
    }
   }
+  current=running ?? wrapper ?? rows.first
+  skills=skillRows.sorted{$0.skill?.requested==true && $1.skill?.requested != true}
+  notice=showNotice ? Self.attention(rows,active:phase == .active,hasFailedCommand:failures.contains{$0.kind == .terminal}):nil
  }
- private static func attention(_ rows:[Entry],active:Bool)->Notice? {
+ private static func attention(_ rows:[Entry],active:Bool,hasFailedCommand:Bool)->Notice? {
   if let row=rows.first(where:{$0.running && $0.risk != nil}) ?? rows.first,let risk=row.risk {return Notice(row:row,title:risk.summary)}
+  if let call=rows.first(where:{$0.isModelCall && $0.cmd.hasPrefix("exec")}),call.status=="host_missing" {
+   return Notice(row:call,title:tr("检查 Codex 后台服务，查看启动错误","Check the Codex service · View startup error"))
+  }
   var unchanged:Notice?
   if let latest=rows.first,latest.kind == .mcp,!latest.running,latest.failed || active {
    var count=1
@@ -615,7 +692,7 @@ struct FlowSummary {
     unchanged=Notice(row:latest,title:tr("MCP 连续 \(count) 次返回相同内容","Same MCP result \(count) times"),count:count,informational:true)
    }
   }
-  guard rows.contains(where:{$0.kind == .terminal && $0.failed}) else{return unchanged}
+  guard hasFailedCommand else{return unchanged}
   var attempts=[String:[String:(id:String,count:Int)]]()
   var calls=[String:Entry]()
   for row in rows.reversed() {

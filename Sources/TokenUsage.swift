@@ -32,7 +32,6 @@ struct TokenPair:Decodable,Identifiable {
  }
 }
 struct TokenReport:Decodable {
- var health:[HealthMinute]? = nil
  let turns:[TokenPair]
  let codex:TokenAmount?,perch:TokenAmount?
  let partial:Bool
@@ -65,6 +64,11 @@ enum TokenSource:Equatable {
 @MainActor final class TokenReader:ObservableObject {
  @Published var report:TokenReport?
  @Published var failure:String?
+ private static let checkpoints:NSCache<NSData,NSData> = {
+  let cache=NSCache<NSData,NSData>()
+  cache.countLimit=6;cache.totalCostLimit=6*1024*1024
+  return cache
+ }()
  private var process:Process?
  private var input:FileHandle?
  func stop(){
@@ -91,7 +95,9 @@ enum TokenSource:Equatable {
    remote=true;args=[id,Workspace.path]
   }
   let mode=UserDefaults.standard.string(forKey:"perch.tokenizer") ?? "auto"
-  let parameters:[Any]=[args[0],args[1],data.count,mode]
+  guard let key=try? JSONEncoder().encode([remote ? Workspace.hostName:"",mode]+args) else{return}
+  let saved=Self.checkpoints.object(forKey:key as NSData) as Data? ?? Data()
+  let parameters:[Any]=[args[0],args[1],data.count,mode,saved.count]
   data.append(other)
   guard let payload=try? JSONSerialization.data(withJSONObject:parameters).base64EncodedString() else{failure=setupFailure;return}
   let run="import base64;exec(base64.b64decode(\""+code.base64EncodedString()+"\"))"
@@ -103,6 +109,7 @@ enum TokenSource:Equatable {
    let command="/usr/bin/python3 -I -B -c 'import sqlite3, gzip, json' </dev/null >/dev/null 2>&1 || exit 69; exec /usr/bin/python3 -I -B -c '"+run+"' "+payload+" "+String(data.count)
    p.arguments=["-T"]+Workspace.sshOptions+["-o","ConnectTimeout=7","-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",Workspace.hostName,command]
   }
+  data.append(saved)
   let pipe=Pipe(),out=Pipe()
   p.standardInput=pipe;p.standardOutput=out;p.standardError=FileHandle.nullDevice
   let writer=pipe.fileHandleForWriting
@@ -118,7 +125,14 @@ enum TokenSource:Equatable {
     buffer.append(chunk)
     if buffer.count>16*1024*1024 {p.terminate();break}
     while let end=buffer.firstIndex(of:10) {
-     if let value=try? JSONDecoder().decode(TokenReport.self,from:buffer[..<end]),value.valid {
+     if buffer.first==64 {
+      let state=Data(buffer[..<end].dropFirst())
+      DispatchQueue.main.async { [weak self] in
+       if self?.process===p && state.count<=2*1024*1024 {
+        Self.checkpoints.setObject(state as NSData,forKey:key as NSData,cost:state.count)
+       }
+      }
+     }else if let value=try? JSONDecoder().decode(TokenReport.self,from:buffer[..<end]),value.valid {
       DispatchQueue.main.async { [weak self] in
        if self?.process===p {self?.report=value}
       }

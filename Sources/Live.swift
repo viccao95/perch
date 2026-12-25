@@ -21,7 +21,10 @@ func readLive(_ root:URL,_ filter:String?,exact:Bool=false)->[Entry]{
  for u in files where u.pathExtension=="json" {
   guard let data=try? Data(contentsOf:u),let s=try? JSONDecoder().decode(Snapshot.self,from:data),s.pid>0 else{continue}
   if kill(s.pid,0) != 0 && errno==ESRCH {try? fm.removeItem(at:u);continue}
-  guard inside(s.cwd,root.path),filter==nil || (!s.session.isEmpty && (exact ? filter!.lowercased()==s.session.lowercased():filter!.contains(s.session))) else{continue}
+  guard inside(s.cwd,root.path) else{continue}
+  if let filter {
+   guard !s.session.isEmpty,exact ? filter.lowercased()==s.session.lowercased():filter.contains(s.session) else{continue}
+  } else if s.session=="perch-test" {continue}
   found.append(s)
  }
  return found.sorted{$0.start>$1.start}.map{s in
@@ -37,10 +40,12 @@ func configure(_ root:URL,_ install:Bool)throws {
  let config=try old.map{try JSONSerialization.jsonObject(with:Data($0.utf8)) as? Obj} ?? [:]
  guard var base=config,var hooks=(base["hooks"] ?? Obj()) as? Obj,var pre=(hooks["PreToolUse"] ?? [Obj]()) as? [Obj] else {throw CocoaError(.fileReadCorruptFile)}
  let helper=Bundle.main.url(forResource:"relay",withExtension:"py")!
- let command="/usr/bin/python3 -I '"+helper.path.replacingOccurrences(of:"'",with:"'\\''")+"'"
+ let python="/Library/Developer/CommandLineTools/usr/bin/python3"
+ let arguments=" -I '"+helper.path.replacingOccurrences(of:"'",with:"'\\''")+"'"
+ let command=(fm.isExecutableFile(atPath:python) ? python:"/usr/bin/python3")+arguments
  pre.removeAll{ row in
   guard let handlers=row["hooks"] as? [Obj],handlers.count==1 else{return false}
-  return handlers[0]["command"] as? String==command
+  return ["/usr/bin/python3"+arguments,python+arguments].contains(handlers[0]["command"] as? String ?? "")
  }
  if install && pre.contains(where:{ row in
   (row["hooks"] as? [Obj] ?? []).contains{($0["command"] as? String ?? "").contains(".app/Contents/Resources/relay.py")}

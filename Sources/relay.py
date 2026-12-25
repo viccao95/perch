@@ -28,7 +28,7 @@ def hook(event):
     shell = os.environ.get("SHELL", "/bin/zsh")
     if shell not in ("/bin/bash", "/bin/zsh", "/bin/sh"):
         return {}
-    args = ["/usr/bin/python3", "-I", ME, "run-hook", shell, str(event.get("session_id","")), command]
+    args = [sys.executable, "-I", ME, "run-hook", shell, str(event.get("session_id","")), command]
     return {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow",
             "updatedInput":{"command":" ".join(map(shlex.quote,args))}}}
 

@@ -93,7 +93,7 @@ final class ShellTab:NSObject,ObservableObject,Identifiable,WKScriptMessageHandl
    input.setCancelHandler{Darwin.close(descriptor)}
    source=input;input.resume()
    web.evaluateJavaScript("fit.fit();send({cols:term.cols,rows:term.rows});term.focus()",completionHandler:nil)
-   DispatchQueue.global().async {
+   DispatchQueue.global().async { [weak self] in
     var code:Int32=0
     while waitpid(child,&code,0)<0 && errno==EINTR {}
     DispatchQueue.main.async{[weak self] in self?.pid = -1;self?.status=tr("已退出 · ","Exited · ")+String(code>>8)}
