@@ -5,7 +5,8 @@
 3. For a requested package, run `./package.sh`. It verifies the bundle and disk image. In build, run `shasum -a 256 -c Perch-VERSION-arm64.dmg.sha256` with the exact version. Only distribute that version's verified files.
 4. For a local update, build separately with the existing pinned identity. Compare `codesign -dr -` on both bundles and verify the new signature with `codesign --verify --deep --strict`. Preserve the original path, settings and a backup. Quit normally and restore the backup if launch or tracking regresses. Never substitute an ad hoc CI build for a pinned local installation.
 5. The [workflow](../../.github/workflows/macos.yml) uploads test artifacts only. Never publish these as stable assets. Before pushing, check the actual remote workflow and any existing release or tag. A release and a tag are separate checks.
-6. For stable distribution, follow the gates below. After publication verify the tag target, release notes, checksum and GitHub asset digest. Test a same-signer upgrade from an older build on a clean Mac.
+6. For source-only releases, tag the reviewed commit after CI passes. Use GitHub source archives only. Link both installation guides and explain local builds and manual upgrades. Verify the tag, archive, notes and absence of uploaded binaries.
+7. For stable binary distribution, follow the gates below. After publication verify the tag target, release notes, checksum and GitHub asset digest. Test a same-signer upgrade from an older build on a clean Mac.
 
 ## Public build on a trusted maintainer Mac
 

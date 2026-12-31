@@ -3,11 +3,11 @@
 <p align="center"><strong>Everything you need, right beside Codex.</strong></p>
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a></p>
 
-**Perch 1.8.3 · main branch · Unreleased**
+**Perch 1.8.3 · Source release**
 
 Manage several Git repositories, edit files right from a diff and drag files or folders from Finder to an SSH host. Keep Codex activity and token usage in the same native macOS sidebar.
 
-[Download main source ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[Download v1.8.3 source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.3.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple Silicon · macOS 14+ · Xcode Command Line Tools · Build locally from source
 
@@ -49,7 +49,7 @@ Check 30 minutes of response history and see how much evidence supports the scor
 
 ## First installation
 
-Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. The main branch builds from source. The ZIP contains no notarized installer.
+Use an Apple Silicon Mac with macOS 14 or later and Xcode Command Line Tools. If needed, run `xcode-select --install` and wait for it to finish. Build v1.8.3 locally. The ZIP contains no notarized installer.
 
 1. Download and extract the ZIP above. Review the source and double-click **Install.command** in the extracted folder. Alternatively, run `bash install.sh` in that folder.
 2. If you have no signing identity configured, verify the keychain path and enter `y` to create one. The installer imports the private key as non-exportable into your login keychain and saves the certificate fingerprint. Check that any signing request comes from `codesign`.
@@ -98,7 +98,7 @@ Turn and session details compare Codex records with an independent Perch estimat
 
 ## Updates and recovery
 
-The stable channel skips prereleases and source commits. To follow main, use the source installer. Perch checks GitHub for a public stable release daily by default. The request excludes chats, files and SSH settings. Turn off daily checks or click **Check now** at any time. If offline or rate limited, retry later or visit Releases.
+The stable channel skips prereleases and source commits. For source-only releases like v1.8.3, the update button opens GitHub. Download the source ZIP and run Install.command from the extracted folder. Perch checks GitHub for a public stable release daily by default. The request excludes chats, files and SSH settings. Turn off daily checks or click **Check now** at any time. If offline or rate limited, retry later or visit Releases.
 
 Confirm before downloading. Perch verifies the version, SHA-256 digest, bundle ID and signing certificate. Save drafts and finish terminal jobs first. If verification fails or the signer differs, only the release page is offered. Public ad hoc builds require manual updates. For locally signed builds, keep the same certificate and path to preserve Accessibility access.
 

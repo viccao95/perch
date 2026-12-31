@@ -2,11 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md) · [Setup and usage](README.md)
 
-## 1.8.3 · Unreleased
+## 1.8.3 · Source release
 
 Open a file from a Git diff and switch between editing and saved changes on Mac or SSH. Drop files or folders on the sidebar header to upload to a configurable SSH folder. Confirm before transfer and copy the resulting paths. Existing names are never overwritten.
 
-## 1.8.2 · Unreleased
+### Repository discovery included from 1.8.2
 
 Git verifies local and SSH worktree roots before listing them. Empty or broken Git markers no longer hide nested repositories. Multiple repositories open as compact rows with individual branches and change counts.
 

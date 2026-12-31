@@ -3,11 +3,11 @@
 <p align="center"><strong>开发所需，就在 Codex 身旁。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a></p>
 
-**Perch 1.8.3 · main 分支 · 尚未发布**
+**Perch 1.8.3 · 正式源码版**
 
 在 Codex 旁边管理多个 Git 仓库，从差异页直接编辑文件，把 Finder 里的文件或文件夹拖到 SSH 开发机。工作流和 Token 用量也在同一个 macOS 原生侧栏里。
 
-[下载 main 分支源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+[下载 v1.8.3 源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.3.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
 
@@ -49,7 +49,7 @@ Flow 把技能、MCP 查询、子任务和测试结果放在一起。点开失�
 
 ## 首次安装
 
-需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。main 分支提供源码构建方式，没有经 Apple 公证的安装包。
+需要 Apple 芯片的 Mac、macOS 14 或更新版本和 Xcode 命令行工具。缺少工具时运行 `xcode-select --install`，等安装完成后再继续。1.8.3 仅提供源码，需在本机构建，没有经 Apple 公证的安装包。
 
 1. 下载并解压上面的 ZIP，确认来源可信。打开解压后的目录，双击 **Install.command**。也可在此目录的终端运行 `bash install.sh`。
 2. 如果尚未配置签名，核对提示中的钥匙串路径，输入 `y` 并回车。安装器将创建本机证书，把私钥以不可导出方式导入登录钥匙串，并保存证书指纹。若系统提示，请核对签名请求来自 `codesign`。
@@ -98,7 +98,7 @@ bash install.sh --app "$HOME/Tools/Perch.app"
 
 ## 更新与恢复
 
-稳定版通道会跳过预发布版和源码提交。使用 main 分支的用户可通过源码安装器升级。默认每天向 GitHub 查询一次公开稳定版，不发送对话、文件或 SSH 设置。可关闭自动检查，随时点「检查更新」。若网络异常或 GitHub 限流，可稍后重试或直接查看发布页。
+稳定版通道会跳过预发布版和源码提交。对于 v1.8.3 这样的纯源码版本，更新按钮会打开 GitHub。请下载源码 ZIP，解压后运行新版安装脚本。默认每天向 GitHub 查询一次公开稳定版，不发送对话、文件或 SSH 设置。可关闭自动检查，随时点「检查更新」。若网络异常或 GitHub 限流，可稍后重试或直接查看发布页。
 
 确认后才下载。安装前检查版本、SHA-256、应用标识和签名证书。请先保存草稿、结束终端任务。签名不同或无法验证时，应用只提供发布页入口。公开临时签名包需手动处理。本机固定签名用户请继续用原证书和原路径构建，以保留辅助功能授权。
 
