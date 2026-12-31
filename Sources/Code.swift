@@ -8,7 +8,6 @@ struct Buffer {
 extension Model {
  func activate(_ u:URL,_ b:Buffer) {
   show(2);file=u;base=b.base;text=b.text;showDiff=b.patch;external=false;if !followingLocal || !(active.map{inside(u.path,$0.path) || inside($0.path,b.root.path)} ?? false) {select(b.root)}
-  if b.patch {getDiff()}
  }
  func stash(){
   guard let u=file,let b=buffers[u] else{return}
@@ -123,5 +122,55 @@ enum Syntax {
    }
   }
   v.needsDisplay=true
+ }
+}
+
+struct EditorMode:View {
+ @Binding var diff:Bool
+ var body:some View{
+  Picker("",selection:$diff){
+   Text(tr("编辑","Edit")).tag(false)
+   Text(tr("差异","Diff")).tag(true)
+  }.labelsHidden().pickerStyle(.segmented).frame(width:115)
+ }
+}
+
+struct SavedDiff:View {
+ let place:Place,path:String,dirty:Bool
+ @State private var bodyText=""
+ @State private var loading=false
+ @State private var truncated=false
+ func refresh(){
+  loading=true
+  runAction(place,["op":"editorDiff","path":path]){result in
+   loading=false
+   switch result{
+   case .success(let answer):
+    truncated=answer.truncated==true
+    bodyText=answer.message ?? ""
+   case .failure(let error):bodyText=error.localizedDescription;truncated=false
+   }
+  }
+ }
+ var body:some View{
+  VStack(alignment:.leading){
+   HStack{
+    Text(dirty ? tr("仅显示已保存的更改，草稿已保留","Saved changes only. Your draft is preserved."):tr("已保存的 Git 差异","Saved Git changes"))
+    Spacer()
+    Button{refresh()}label:{Image(systemName:"arrow.clockwise")}.disabled(loading).help(tr("刷新差异","Refresh diff"))
+   }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,8)
+   if truncated {Text(tr("仅展示前 350 KB","Showing first 350 KB")).foregroundStyle(.orange)}
+   ScrollView(.vertical){
+    LazyVStack(alignment:.leading,spacing:2){
+     if loading {Text(tr("读取中…","Loading…"))}
+     else if bodyText.isEmpty {Text(tr("没有已保存的差异","No saved changes"))}
+     else{
+      ForEach(Array(bodyText.components(separatedBy:"\n").enumerated()),id:\.offset){_,line in
+       Text(verbatim:line).foregroundStyle(line.hasPrefix("+") ? Color.green:line.hasPrefix("-") ? Color.red:line.hasPrefix("@@") ? blue:Color.primary).textSelection(.enabled)
+      }
+     }
+    }.frame(maxWidth:.infinity,alignment:.leading).font(.system(size:12,design:.monospaced)).padding(8)
+   }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+  }.onAppear{refresh()}.onChange(of:dirty){_,value in if !value {refresh()}}
  }
 }

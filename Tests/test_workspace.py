@@ -49,6 +49,30 @@ class WorkspaceTests(unittest.TestCase):
                                         token(nested), "details", token(self.root)])
         self.assertEqual(json.loads(data)[0]["path"], str(self.root))
 
+    def test_invalid_root_keeps_nested_repositories(self):
+        (self.root/".git").mkdir()
+        paths = [self.root/name for name in ("alpha", "beta", "group/gamma")]
+        for repo in paths:
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (self.root/"group/.git").write_text("gitdir: missing")
+        data = subprocess.check_output([sys.executable, "-I", "-B", SOURCES/"discover.py",
+                                        token(self.root), "details", token(self.root)])
+        self.assertEqual([r["path"] for r in json.loads(data)], list(map(str, paths)))
+        self.assertFalse(list((self.root/".git").iterdir()))
+        subprocess.run(["git", "init", "-q", str(self.root.parent)], check=True)
+        nested = subprocess.check_output([sys.executable, "-I", "-B", SOURCES/"discover.py",
+                                          token(self.root), "details", token(self.root.parent)])
+        self.assertEqual(json.loads(nested), json.loads(data))
+
+    def test_inspect_never_falls_back_to_parent(self):
+        import runpy
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        nested = self.root/"invalid"
+        (nested/".git").mkdir(parents=True)
+        action = runpy.run_path(str(SOURCES/"actions.py"))["run"]
+        with self.assertRaises(ValueError):
+            action(dict(root=str(nested), op="inspect"), False)
+
     def test_nested_github(self):
         repo = self.root / "sources/Example"
         repo.mkdir(parents=True)

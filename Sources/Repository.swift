@@ -4,7 +4,10 @@ enum RepositoryDiscovery {
  static func isRepo(_ url:URL)->Bool {
   let marker=url.appendingPathComponent(".git")
   guard let values=try? marker.resourceValues(forKeys:[.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey]) else{return false}
-  return values.isSymbolicLink != true && (values.isDirectory==true || values.isRegularFile==true)
+  guard values.isSymbolicLink != true && (values.isDirectory==true || values.isRegularFile==true) else{return false}
+  // An empty prefix identifies the worktree root even under macOS path aliases.
+  let (ok,result)=git(url,["rev-parse","--is-inside-work-tree","--show-prefix"])
+  return ok && result=="true\n\n"
  }
 
  // Prefer the containing repository. For a workspace, stop at the first repo on each path.
@@ -12,7 +15,7 @@ enum RepositoryDiscovery {
   var candidate=root
   repeat {
    if isRepo(candidate) {return [candidate]}
-   if !includeParent || candidate.path=="/" {break}
+   if !includeParent || candidate.path=="/" || fm.fileExists(atPath:candidate.appendingPathComponent(".git").path) {break}
    candidate=candidate.deletingLastPathComponent()
   } while !candidate.path.isEmpty
   guard root.path != "/",root.path != fm.homeDirectoryForCurrentUser.path else{return []}

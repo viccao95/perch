@@ -53,6 +53,7 @@ enum SSH32 {
  }
 }
 final class Developer:ObservableObject {
+ @Published var showDiff=false
  @Published var section=0
  @Published var workspace=""
  struct Draft {let path:String, text:String, base:String, rev:String}
@@ -66,7 +67,7 @@ final class Developer:ObservableObject {
  func park(){
   guard !file.isEmpty else{return}
   if dirty {drafts[file]=Draft(path:file,text:text,base:base,rev:revision)}
-  file="";text="";base="";revision="";hint=""
+  showDiff=false;file="";text="";base="";revision="";hint=""
  }
  func selectFile(_ path:String){
   guard !busy,!path.isEmpty,path != file else{return}
@@ -482,9 +483,12 @@ struct DevPane:View {
      Button{d.back()}label:{Image(systemName:"chevron.left")}.disabled(d.busy)
      Text(d.file).lineLimit(1).truncationMode(.head).help(d.file)
      Spacer()
+     EditorMode(diff:$d.showDiff)
      Button(tr("保存到开发机","Save to remote")){d.transfer("save",d.file)}.buttonStyle(.borderedProminent).disabled(!d.dirty || d.busy)
     }
-    RemoteEditor(text:$d.text,path:d.file,model:m).id(d.file)
+    if d.showDiff {
+     SavedDiff(place:Place(remote:true,path:Workspace.path),path:d.file,dirty:d.dirty).id(d.file)
+    }else{RemoteEditor(text:$d.text,path:d.file,model:m).id(d.file)}
    }
   }
  }

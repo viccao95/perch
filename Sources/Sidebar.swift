@@ -18,9 +18,10 @@ struct RiskNotice:View {
 struct Sidebar:View {
  @EnvironmentObject var m:Model
  @State var filter=""
+ @State private var dropTarget=false
  var repo:Repo? {m.repos.first{$0.url==m.active}}
  var gitRows:[Repo] {m.repos.filter{!$0.branch.isEmpty}}
- var changeCount:Int {m.page==1 && m.followingLocal ? gitRows.reduce(0){$0+$1.changes.count} : repo?.changes.count ?? 0}
+ var changeCount:Int {m.page==1 ? gitRows.reduce(0){$0+$1.changes.count} : repo?.changes.count ?? 0}
  var last:Entry? {m.live.first ?? m.feed?.entries.last}
  var body:some View {
   Group{
@@ -49,6 +50,10 @@ struct Sidebar:View {
       icon("sidebar.right",tr("收起","Collapse")){m.compact()}
       WorkspaceTitle(d:m.dev)
       if m.free {icon("rectangle.on.rectangle",tr("恢复吸附","Dock again")){m.free=false;m.position()}}
+      if Workspace.current != nil {
+       Button{m.upload.open.toggle()}label:{Image(systemName:"icloud.and.arrow.up").frame(width:22,height:26)}
+        .help(tr("上传到开发机","Upload to remote")).accessibilityLabel(tr("上传到开发机","Upload to remote"))
+      }
       Button{m.toolsVisible.toggle()}label:{
        Image(systemName:"square.grid.2x2").frame(width:26,height:26)
         .foregroundStyle(m.toolsVisible ? Color.accentColor:Color.secondary)
@@ -65,6 +70,11 @@ struct Sidebar:View {
       }label:{Image(systemName:"ellipsis").frame(width:22,height:24)}
        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tr("更多","More"))
      }.padding(.horizontal,11).frame(height:44)
+      .background(dropTarget ? Color.accentColor.opacity(0.12):Color.clear)
+      .dropDestination(for:URL.self){urls,_ in
+       m.upload.drop(urls)
+      }isTargeted:{dropTarget=$0}
+     UploadSlot(upload:m.upload)
      Divider()
      HStack(spacing:0){
      VStack(spacing:0){
@@ -99,8 +109,11 @@ struct Sidebar:View {
       else {
        ScrollView{
         LazyVStack(alignment:.leading,spacing:2){
+         if !m.files && m.repos.isEmpty {
+          Text(tr("当前目录及两层子目录中没有有效仓库","No valid repositories within two levels")).foregroundStyle(.secondary).padding(8)
+         }
          ForEach(m.repos){r in
-          if !m.files && !r.branch.isEmpty {GitPanel(place:Place(remote:false,path:r.id),site:r.site).padding(.horizontal,4);Divider()}
+          if !m.files && !r.branch.isEmpty {GitPanel(place:Place(remote:false,path:r.id),site:r.site,branch:r.branch,count:r.changes.count,expanded:m.repos.count==1).padding(.horizontal,4);Divider()}
           else if !m.files || filter.isEmpty || r.name.localizedCaseInsensitiveContains(filter) {Project(r:r)}
           else {
            let kids=(try? fm.contentsOfDirectory(at:r.url,includingPropertiesForKeys:nil)) ?? []
@@ -665,10 +678,10 @@ struct StatusBar:View {
   if m.page==4 {
    let repos=remote.repos
    guard !repos.isEmpty else{return "SSH · Git"}
-   let name=repos.count==1 ? repos[0].branch:"Git"
+   let name=repos.count==1 ? repos[0].branch:tr("\(repos.count) 个仓库","\(repos.count) repos")
    return name+" · "+String(repos.reduce(0){$0+$1.changes.count})
   }
-  let rows=m.repos.filter{!$0.branch.isEmpty && ((m.page==1 && m.followingLocal) || $0.url==m.active)}
+  let rows=m.repos.filter{!$0.branch.isEmpty && ((m.page==1) || $0.url==m.active)}
   guard !rows.isEmpty else{return tr("本机","Local")}
   let name=rows.count==1 ? rows[0].branch:tr("\(rows.count) 个仓库","\(rows.count) repos")
   return name+" · "+String(rows.reduce(0){$0+$1.changes.count})

@@ -21,6 +21,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  @Published var wide=false
  var jumpLine=0
  let dev=Developer()
+ let upload=UploadState()
  @Published var currentRoute:DesktopRoute?
  @Published var nextRetry:Date?
  var awaitingSSH:Bool {
@@ -65,7 +66,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  @Published var free=false
  @Published var page=0
  @Published var roots=[URL](); @Published var repos=[Repo](); @Published var active:URL?; @Published var feeds=[Feed](); @Published var session:URL?
- @Published var file:URL?; @Published var text=""; @Published var base=""; @Published var diff=""; @Published var showDiff=false; @Published var external=false; @Published var tick=0; @Published var files=true
+ @Published var file:URL?; @Published var text=""; @Published var base=""; @Published var showDiff=false; @Published var external=false; @Published var tick=0; @Published var files=true
  @Published var tabs=[URL]()
  @Published var live=[Entry]()
  @Published var demoRunning=false
@@ -214,7 +215,7 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   return false
  }
  func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {canLeave() ? .terminateNow:.terminateCancel}
- func canLeave()->Bool {if dev.saving {return false};if shells.tabs.contains(where:{!$0.status.hasPrefix(tr("已退出","Exited"))}) && !askLocal(tr("关闭全部终端？","Close all terminals?"),tr("将结束 ","This will end ")+String(shells.tabs.count)+tr(" 个终端会话。"," terminal sessions."),tr("退出","Quit")){return false};if dev.hasDrafts && !askLocal(tr("放弃开发机草稿？","Discard remote draft?"),((dev.dirty ? [dev.file]:[])+dev.drafts.values.map{$0.path}).joined(separator:"\n"),tr("放弃","Discard")){return false};return !anyDirty || askLocal(tr("放弃未保存的修改？","Discard unsaved changes?"),tabs.filter{changed($0)}.map{$0.path}.joined(separator:"\n"),tr("放弃修改","Discard changes"))}
+ func canLeave()->Bool {if upload.busy {_=askLocal(tr("上传中","Uploading"),tr("请等上传完成后退出。","Wait for the upload to finish before quitting."));return false};if dev.saving {return false};if shells.tabs.contains(where:{!$0.status.hasPrefix(tr("已退出","Exited"))}) && !askLocal(tr("关闭全部终端？","Close all terminals?"),tr("将结束 ","This will end ")+String(shells.tabs.count)+tr(" 个终端会话。"," terminal sessions."),tr("退出","Quit")){return false};if dev.hasDrafts && !askLocal(tr("放弃开发机草稿？","Discard remote draft?"),((dev.dirty ? [dev.file]:[])+dev.drafts.values.map{$0.path}).joined(separator:"\n"),tr("放弃","Discard")){return false};return !anyDirty || askLocal(tr("放弃未保存的修改？","Discard unsaved changes?"),tabs.filter{changed($0)}.map{$0.path}.joined(separator:"\n"),tr("放弃修改","Discard changes"))}
  var followingLocal:Bool {if case .local=currentRoute {return autoProject && session != nil};return false}
  func refresh(){
   guard !busy,SidebarCadence.canRefresh(waitingForRoute:waitingForRoute,remote:page==4) else{return}
@@ -225,18 +226,19 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
    var seen=Set<String>()
    var rs=[Repo]()
    for u in chosen {
-    if !gitView && (!follow || RepositoryDiscovery.isRepo(u)) {
+    if !gitView && !follow {
      rs.append(Repo(u));continue
     }
     let found=RepositoryDiscovery.roots(u,includeParent:follow)
     if gitView {
-     for dir in (found.isEmpty ? [u]:found) where seen.insert(dir.path).inserted {rs.append(Repo(dir))}
+     for dir in found where seen.insert(dir.path).inserted {rs.append(Repo(validated:dir))}
     } else {
      // Preserve the chat's file tree and terminal working directory.
-     var workspace=Repo(u)
+     if found.first?.path==u.path {rs.append(Repo(validated:u));continue}
+     var workspace=Repo(workspace:u)
      for dir in found where inside(dir.path,u.path) {
       let relative=String(dir.path.dropFirst(u.path.count+1))
-      let repo=Repo(dir)
+      let repo=Repo(validated:dir)
       workspace.changes += repo.changes.map{Change(code:$0.code,path:relative+"/"+$0.path)}
      }
      rs.append(workspace)
@@ -268,13 +270,13 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
   for v in p.urls {
    let u=v.resolvingSymlinksInPath()
    let repos=RepositoryDiscovery.roots(u,includeParent:false)
-   let group = !fm.fileExists(atPath:u.appendingPathComponent(".git").path) && !repos.isEmpty && askLocal(tr("发现 \(repos.count) 个子仓库","Found \(repos.count) nested repositories"),tr("可分别显示每个仓库的分支与变更。取消则只打开所选目录。","Show branches and changes for each repository separately. Cancel to open only the selected folder."),tr("分别添加","Add separately"))
+   let group = !repos.isEmpty && repos.first?.path != u.path && askLocal(tr("发现 \(repos.count) 个子仓库","Found \(repos.count) nested repositories"),tr("可分别显示每个仓库的分支与变更。取消则只打开所选目录。","Show branches and changes for each repository separately. Cancel to open only the selected folder."),tr("分别添加","Add separately"))
    for r in group ? repos:[u] where !roots.contains(r) {roots.append(r)}
   }
   setAutomatic(false);files=true;select(roots.last);show(0)
  }
  func open(_ u:URL,_ root:URL,_ patch:Bool=false){
-  guard inside(u.resolvingSymlinksInPath().path,root.path) else{return}
+  guard inside(u.resolvingSymlinksInPath().path,root.standardizedFileURL.path) else{return}
   stash()
   if var b=buffers[u] {b.patch=patch;activate(u,b);return}
   do {
@@ -286,20 +288,6 @@ class Model:NSObject, ObservableObject,NSApplicationDelegate,NSWindowDelegate {
  func reload(_ u:URL){
   guard !dirty || askLocal(tr("放弃未保存的修改？","Discard unsaved changes?"),u.path,tr("放弃修改","Discard changes")) else{return}
   do{let s=try loadFile(u);base=s;text=s;external=false;stash()}catch{_=askLocal(tr("无法重新载入","Could not reload"),error.localizedDescription)}
- }
- func getDiff(){
-  guard let u=file,let root=buffers[u]?.root else{return}
-  diff=tr("正在读取…","Loading…")
-  worker.async {
-   let args=["diff","--no-ext-diff","--no-textconv","--no-color"]
-   let staged=git(root,args+["--cached","--",u.path]).1
-   let pending=git(root,args+["--",u.path]).1
-   DispatchQueue.main.async {
-    guard self.file==u else{return}
-    self.diff=(staged.isEmpty ? "":tr("已暂存\n","Staged\n")+staged)+(pending.isEmpty ? "":tr("工作区\n","Working tree\n")+pending)
-    if self.diff.isEmpty {self.diff=self.repos.first{$0.url==root}?.changes.contains{$0.code=="??" && root.appendingPathComponent($0.path).path==u.path} == true ? "+ "+self.base.replacingOccurrences(of:"\n",with:"\n+ ") : tr("没有已跟踪的差异","No tracked changes")}
-   }
-  }
  }
  @objc func save(){
   if extra != 0 {return};if page==4 {if dev.section==1 && dev.dirty {dev.transfer("save",dev.file)};return}
@@ -428,21 +416,15 @@ struct DocumentPane:View {
      Text(u.deletingLastPathComponent().lastPathComponent+"  ›  "+u.lastPathComponent).fontWeight(.medium).lineLimit(1).help(u.path)
      if m.dirty {Circle().fill(.orange).frame(width:7,height:7)}
      Spacer()
-     Picker("",selection:$m.showDiff){Text(tr("编辑","Edit")).tag(false);Text(tr("差异","Diff")).tag(true)}.labelsHidden().pickerStyle(.segmented).frame(width:115).onChange(of:m.showDiff){_,b in if b {m.getDiff()}}
-     Button{if m.showDiff {m.getDiff()}else{m.reload(u)}}label:{Image(systemName:"arrow.clockwise")}.help(tr("重新载入","Reload"))
+     EditorMode(diff:$m.showDiff)
+     if !m.showDiff {Button{m.reload(u)}label:{Image(systemName:"arrow.clockwise")}.help(tr("重新载入","Reload"))}
      Button(tr("保存","Save")){m.save()}.keyboardShortcut("s").disabled(!m.dirty).buttonStyle(.borderedProminent)
     }.padding(10)
     if m.dirty {Button(tr("放弃修改并重新载入","Discard changes and reload")){m.reload(u)}.buttonStyle(.link).padding(4)}
     if m.external {Text(tr("磁盘上的文件已更改或移除，保存前请核对。","The file changed or was removed on disk. Review it before saving.")).foregroundStyle(.orange).padding(6)}
     Divider()
-    if m.showDiff {
-     ScrollView([.horizontal,.vertical]){
-      LazyVStack(alignment:.leading,spacing:2){
-       ForEach(Array(m.diff.components(separatedBy:"\n").enumerated()),id:\.offset){_,line in
-        Text(verbatim:line).foregroundStyle(line.hasPrefix("+") ? Color.green:line.hasPrefix("-") ? Color.red:line.hasPrefix("@@") ? blue:Color.primary).textSelection(.enabled)
-       }
-      }.font(.system(size:12,design:.monospaced)).padding()
-     }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+    if m.showDiff,let root=m.buffers[u]?.root {
+     SavedDiff(place:Place(remote:false,path:root.path),path:String(u.path.dropFirst(root.path.count+1)),dirty:m.dirty).id(u)
     }else {Editor(u:u,model:m,text:$m.text).id(u)}
    }else{
     VStack(spacing:13){

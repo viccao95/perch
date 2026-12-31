@@ -44,6 +44,18 @@ func promptText(_ title:String,_ desc:String,_ initial:String="")->String?{
  return a.runModal() == .alertFirstButtonReturn ? field.stringValue:nil
 }
 extension Model {
+ func editChange(_ place:Place,_ name:String){
+  jumpLine=0
+  if place.remote {
+   guard !dev.busy,inside(place.path,Workspace.path) else{return}
+   dev.showDiff=false
+   dev.section=1;show(4)
+   dev.selectFile(remoteRelative(place,name))
+  }else{
+   let root=URL(fileURLWithPath:place.path)
+   open(root.appendingPathComponent(name),root)
+  }
+ }
  func openResult(_ place:Place,_ hit:Hit){
   guard self.place==place else{return}
   jumpLine=hit.number
@@ -146,6 +158,8 @@ struct GitPanel:View {
  @EnvironmentObject var m:Model
  let place:Place
  let site:RepositorySite?
+ let branch:String
+ let count:Int
  @State var info=Answer()
  @State var selected:Change?
  @State var cached=false
@@ -153,10 +167,14 @@ struct GitPanel:View {
  @State var message=""
  @State var notice=""
  @State var busy=false
- @State var expanded=true
+ @State var expanded:Bool
  @State var log=""
  @State var serial=0
  @State var showingLog=false
+ var changeLabel:String {
+  if let changes=info.changes {return String(changes.count)+(info.truncated==true ? "+":"")}
+  return place.remote && count==200 ? "200+":String(count)
+ }
  var staged:[Change]{(info.changes ?? []).filter{$0.staged}}
  var pending:[Change]{(info.changes ?? []).filter{$0.code.last != " "}}
  func load(_ quiet:Bool=false){
@@ -167,8 +185,8 @@ struct GitPanel:View {
    guard token==serial else{return}
    busy=false
    switch result {
-   case .success(let a):info=a
-   case .failure(let e):notice=e.localizedDescription
+   case .success(let a):if info.revision==nil {notice=""};info=a
+   case .failure(let e):info=Answer();notice=e.localizedDescription
    }
   }
  }
@@ -220,11 +238,22 @@ struct GitPanel:View {
  var body:some View{
   VStack(alignment:.leading,spacing:6){
    HStack{
-    Button{expanded.toggle()}label:{Image(systemName:expanded ? "chevron.down":"chevron.right")}
-    Text((place.path as NSString).lastPathComponent).fontWeight(.semibold).lineLimit(1)
-    Spacer()
-    Label(info.branch ?? "…",systemImage:"arrow.triangle.branch").lineLimit(1).help(info.branch ?? "")
-    Button{load()}label:{Image(systemName:"arrow.clockwise")}
+    Button{
+     expanded.toggle()
+     if expanded {load()} else {info=Answer()}
+    }label:{
+     HStack(spacing:5){
+      Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption)
+      VStack(alignment:.leading,spacing:2){
+       Text((place.path as NSString).lastPathComponent).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+       Label(info.branch ?? branch,systemImage:"arrow.triangle.branch").font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+      }
+      Spacer(minLength:0)
+      Text(changeLabel).font(.caption.monospacedDigit()).padding(.horizontal,5).background(.quaternary,in:Capsule()).fixedSize()
+     }.contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityValue(expanded ? tr("已展开","Expanded"):tr("已折叠","Collapsed"))
+    if expanded {
+    Button{load()}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)
     Menu{
      Button(tr("提交历史","Commit history")){execute("history")}
      Menu(tr("切换分支","Switch branch")){ForEach(info.branches ?? [],id:\.self){b in Button(b){execute("switch",nil,b)}.disabled(b==info.branch)}}
@@ -234,16 +263,24 @@ struct GitPanel:View {
      Button(tr("Pull · 仅快进","Pull · Fast-forward only")){execute("pull")}
      Button(tr("Push · 当前分支","Push · Current branch")){execute("push")}
     }label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    }
    }.help(place.label)
    if !notice.isEmpty {Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
-   if expanded{
+   if expanded,info.revision != nil{
     if let site {RepositoryLinks(site:site,branch:info.branch ?? "")}
     if showingLog {
      Button(tr("‹ 返回变更","‹ Changes")){showingLog=false}
      Text(verbatim:log).font(.system(size:11,design:.monospaced)).textSelection(.enabled)
     } else if let c=selected {
      Button("‹ "+c.path){selected=nil;patch=Answer();notice=""}.lineLimit(2)
-     Text(cached ? tr("已暂存差异","Staged diff"):tr("工作区差异","Working tree diff")).font(.caption).foregroundStyle(.secondary)
+     HStack{
+      Text(cached ? tr("已暂存差异","Staged diff"):tr("工作区差异","Working tree diff")).font(.caption).foregroundStyle(.secondary)
+      Spacer(minLength:2)
+      if c.code.last != "D" && !(cached && c.code.first=="D") {
+       Button{m.editChange(place,c.path)}label:{Label(tr("编辑文件","Edit file"),systemImage:"pencil")}
+        .fixedSize().buttonStyle(.bordered).accessibilityIdentifier("perch.git.edit")
+      }
+     }
      if let diff=patch.message {
       HStack{
        Button(cached ? tr("取消暂存","Unstage"):tr("暂存","Stage")){execute(cached ? "unstage":"stage",c)}.buttonStyle(.bordered)
@@ -273,7 +310,7 @@ struct GitPanel:View {
      if info.changes?.isEmpty==true {Text(tr("工作区干净","Working tree clean")).foregroundStyle(.secondary).padding(.vertical,4)}
     }
    }
-  }.disabled(busy).padding(.vertical,6).onAppear{load()}.onReceive(Timer.publish(every:7,on:.main,in:.common).autoconnect()){_ in if selected==nil && !showingLog && expanded && NSApp.windows.contains(where:{$0.isVisible}) {load(true)}}
+  }.disabled(busy).padding(.vertical,6).onAppear{if expanded {load()}}.onReceive(Timer.publish(every:7,on:.main,in:.common).autoconnect()){_ in if selected==nil && !showingLog && expanded && NSApp.windows.contains(where:{$0.isVisible}) {load(true)}}
  }
 }
 func jump(_ view:NSTextView,_ line:Int){

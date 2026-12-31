@@ -23,7 +23,7 @@ def web(remote):
 def git(path,*args):
     p=subprocess.run(['/usr/bin/git','--no-optional-locks','-C',path]+list(args),
         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=4)
-    return p.stdout.decode('utf-8','replace').strip() if not p.returncode else ''
+    return p.stdout.decode('utf-8','replace').rstrip('\n') if not p.returncode else ''
 
 def discover(path,details,scope):
     if not os.path.isabs(path) or not os.path.isdir(path): raise ValueError('directory unavailable')
@@ -31,7 +31,8 @@ def discover(path,details,scope):
     if root!=path or scope=="/" or os.path.commonpath([root,scope])!=scope:raise ValueError("invalid workspace")
     def repo(folder):
         marker=os.path.join(folder,'.git')
-        return not os.path.islink(marker) and (os.path.isfile(marker) or os.path.isdir(marker))
+        return (not os.path.islink(marker) and (os.path.isfile(marker) or os.path.isdir(marker))
+                and git(folder,'rev-parse','--show-toplevel')==folder)
     def children(folder):
         skip={'node_modules','vendor','target','DerivedData','build','dist','__pycache__','Pods'}
         try:
@@ -45,7 +46,7 @@ def discover(path,details,scope):
         if repo(current):
             dirs=[current]
             break
-        if current==scope:break
+        if current==scope or os.path.lexists(os.path.join(current,'.git')):break
         current=os.path.dirname(current)
     if not dirs:
         parents=[]
@@ -60,7 +61,7 @@ def discover(path,details,scope):
                 if len(dirs)>=40:break
     results=[]
     for d in dirs:
-        if not repo(d) or os.path.realpath(d)!=d:continue
+        if os.path.realpath(d)!=d:continue
         item=dict(path=d,web=web(git(d,'config','--get','remote.origin.url')),branch='',changes=[])
         if details:
             item['branch']=git(d,'symbolic-ref','--short','HEAD') or git(d,'rev-parse','--short','HEAD')

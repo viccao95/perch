@@ -47,6 +47,19 @@ import AppKit
    view.cacheDisplay(in:rect,to:rep)
    try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"build/acceptance/"+InterfaceLanguage.preference+(alternate ? "-alternate":"")+name+".png"))
   }
+  let gitRows=NSHostingView(rootView:VStack(spacing:3){
+   ForEach(["api-service","auth-service","notebook-service"],id:\.self){name in
+    GitPanel(place:Place(remote:true,path:"/demo/"+name),site:nil,branch:"main",count:name=="api-service" ? 3:0,expanded:false)
+    Divider()
+   }
+   Text(tr("3 个仓库","3 repos")).foregroundStyle(.secondary)
+  }.padding(10).frame(width:250).environmentObject(m).background(Color(nsColor:.windowBackgroundColor)))
+  gitRows.appearance=win.appearance
+  gitRows.frame.size=gitRows.fittingSize
+  gitRows.layoutSubtreeIfNeeded()
+  let rowsImage=gitRows.bitmapImageRepForCachingDisplay(in:gitRows.bounds)!
+  gitRows.cacheDisplay(in:gitRows.bounds,to:rowsImage)
+  try rowsImage.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"build/acceptance/"+InterfaceLanguage.preference+(alternate ? "-alternate":"")+"-git.png"))
   let guide=NSHostingView(rootView:SetupView(updates:m.updates,model:m,sample:true).defaultAppStorage(prefs).background(Color(nsColor:.windowBackgroundColor)))
   guide.appearance=win.appearance
   guide.frame.size=guide.fittingSize

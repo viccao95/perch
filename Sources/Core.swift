@@ -15,9 +15,13 @@ struct Repo:Identifiable,Equatable {
  var branch="", changes=[Change]()
  var site:RepositorySite?
  var name:String {url.lastPathComponent}
+ init(workspace u:URL){url=u}
  init(_ u:URL){
+  guard RepositoryDiscovery.isRepo(u) else{self.init(workspace:u);return}
+  self.init(validated:u)
+ }
+ init(validated u:URL){
   url=u
-  guard fm.fileExists(atPath:u.appendingPathComponent(".git").path) else{return}
   let (hasOrigin,origin)=git(u,["config","--get","remote.origin.url"])
   if hasOrigin {site=RepositorySite(origin)}
   let (ok,s)=git(u,["-c","core.fsmonitor=false","status","--porcelain=v1","-z","-b","--no-renames","-uall"])

@@ -21,12 +21,20 @@ import Foundation
   for path in ["projects/a/.git","b/.git","b/sub/.git","node_modules/b/.git","folder/sub/deep/.git"] {
    try fm.createDirectory(at:temp.appendingPathComponent(path),withIntermediateDirectories:true)
   }
+  for path in ["b","b/sub","projects/a"] {
+   precondition(git(temp,["init","-q",path]).0)
+  }
+  try fm.createDirectory(at:temp.appendingPathComponent(".git"),withIntermediateDirectories:true)
   try fm.createSymbolicLink(at:temp.appendingPathComponent("alias"),withDestinationURL:temp.appendingPathComponent("b"))
   precondition(RepositoryDiscovery.roots(temp).map{$0.lastPathComponent}==["b","a"])
   precondition(RepositoryDiscovery.roots(temp.appendingPathComponent("b/sub/.git")).first?.lastPathComponent=="sub")
+  precondition(git(temp,["init","-q"]).0)
+  let group=temp.appendingPathComponent("projects")
+  try fm.createDirectory(at:group.appendingPathComponent(".git"),withIntermediateDirectories:true)
+  precondition(RepositoryDiscovery.roots(group).map{$0.lastPathComponent}==["a"])
   if let path=CommandLine.arguments.dropFirst().first {
    let roots=RepositoryDiscovery.roots(URL(fileURLWithPath:path))
-   for r in roots.map(Repo.init) {print(r.name,r.branch,r.changes.count,r.site?.base.absoluteString ?? "local")}
+   for r in roots.map(Repo.init(validated:)) {print(r.name,r.branch,r.changes.count,r.site?.base.absoluteString ?? "local")}
   }
   print("Repository discovery and links passed")
  }

@@ -65,7 +65,7 @@ final class Connection:ObservableObject {
     switch result {
     case .success(let rows):
      self.loaded=p;self.repos=rows
-     self.note=rows.isEmpty ? tr("未在当前目录及两层子目录中发现仓库","No repositories found within two levels"):tr("已读取 \(rows.count) 个仓库 · ","Loaded \(rows.count) repositories · ")+Date().formatted(date:.omitted,time:.standard)
+     self.note=rows.isEmpty ? tr("未在当前目录及两层子目录中发现仓库","No repositories found within two levels"):tr("已读取 \(rows.count) 个仓库 · ",rows.count==1 ? "Loaded 1 repository · ":"Loaded \(rows.count) repositories · ")+Date().formatted(date:.omitted,time:.standard)
     case .failure(let error):self.note=error.localizedDescription
     }
    }
@@ -84,7 +84,7 @@ struct RemotePane:View {
     Button{c.query()}label:{Label(tr("刷新 Git","Refresh Git"),systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(.bordered).disabled(c.running || c.host.isEmpty || !c.root.hasPrefix("/"))
     Text(c.note).foregroundStyle(.secondary).textSelection(.enabled)
     Divider()
-    ForEach(c.repos){r in RemoteRow(repo:r,editable:c.host==Workspace.hostName && inside(r.path,Workspace.path))}
+    ForEach(c.repos){r in RemoteRow(repo:r,single:c.repos.count==1,editable:c.host==Workspace.hostName && inside(r.path,Workspace.path))}
     Divider()
    }.padding(12)
   }
@@ -92,12 +92,13 @@ struct RemotePane:View {
 }
 struct RemoteRow:View {
  let repo:RemoteRepo
+ let single:Bool
  let editable:Bool
  @State private var expanded=true
  var body:some View{
   VStack(alignment:.leading,spacing:7){
    Divider()
-   if editable {GitPanel(place:Place(remote:true,path:repo.path),site:RepositorySite(repo.web))}else{Button{expanded.toggle()}label:{HStack{Image(systemName:expanded ? "chevron.down":"chevron.right");Text(repo.name).fontWeight(.semibold);Spacer();Text(repo.changes.count==200 ? "200+":"\(repo.changes.count)")}}
+   if editable {GitPanel(place:Place(remote:true,path:repo.path),site:RepositorySite(repo.web),branch:repo.branch,count:repo.changes.count,expanded:single)}else{Button{expanded.toggle()}label:{HStack{Image(systemName:expanded ? "chevron.down":"chevron.right");Text(repo.name).fontWeight(.semibold);Spacer();Text(repo.changes.count==200 ? "200+":"\(repo.changes.count)")}}
    Label(repo.branch,systemImage:"arrow.triangle.branch").foregroundStyle(.secondary)}
    if !editable,let site=RepositorySite(repo.web) {RepositoryLinks(site:site,branch:repo.branch)}
    if !editable && expanded {
