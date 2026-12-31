@@ -13,3 +13,13 @@
 .demo summary{font-weight:600;color:#ab420c;cursor:pointer;font-size:1.25rem}
 .demo img{display:block;width:min(100%,800px);height:auto;margin:1.2rem auto 0;border-radius:20px}
 .end p{max-width:680px;margin:1.1rem auto}
+
+.switch{flex-wrap:wrap;max-width:100%}
+.switch button{padding-inline:14px}
+.workspace .panel{background:white}
+.fixture{display:block;width:min(100%,322px);height:auto;margin:auto}
+.workspace .win{height:auto;min-height:382px}
+.workspace .chat{height:332px}
+@media(max-width:960px){.switch button{flex:1 0 22%;padding-inline:3px}}
+@media(max-width:800px){.workspace .win{min-height:0}.workspace .chat{height:auto}.workspace .panel{min-height:300px}}
+@media(max-width:480px){.switch button{flex:1 0 40%}}
