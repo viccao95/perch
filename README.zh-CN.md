@@ -3,15 +3,29 @@
 <p align="center"><strong>开发所需，就在 Codex 身旁。</strong></p>
 <p align="center"><a href="README.md">English</a> · 简体中文 · <a href="https://viccao95.github.io/perch/zh.html">项目官网</a></p>
 
-**Perch 1.8.1-rc.1 · 源码预发布**　给 Codex 配一个 macOS 原生侧栏。切换本机与 SSH 对话时，项目和工作流一起切换。看看哪项测试又失败了、谁在处理，顺手改配置、查差异，再对照本轮 Token 用量。
+**Perch 1.8.3 · main 分支 · 尚未发布**
 
-[下载预发布源码 ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.1-rc.1.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+在 Codex 旁边管理多个 Git 仓库，从差异页直接编辑文件，把 Finder 里的文件或文件夹拖到 SSH 开发机。工作流和 Token 用量也在同一个 macOS 原生侧栏里。
+
+[下载 main 分支源码 ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [安装与升级](#首次安装) · [版本记录](CHANGELOG.zh-CN.md) · [MIT 许可证](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple 芯片 · macOS 14+ · Xcode 命令行工具 · 本机源码构建
 
-<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Orbit · 复测、工具栏、开发者模式和 Token 对比"></p>
+<p align="center"><img src="Assets/zh-Hans/demo.gif" width="800" alt="Orbit 演示，查看三个仓库、从差异编辑配置、向开发机上传两项内容"></p>
 
-*Perch 实际界面，使用虚构的 Orbit 测试数据。*
+*使用 Perch 界面组件和虚构的 Orbit 数据演示，未连接真实开发机。*
+
+### 多仓库管理 · 改的是哪个仓库？
+
+打开本机或 SSH 工作区的 Git 面板，每个仓库都显示分支和变更数。只展开 orbit-api，就能专注查看它的改动。
+
+### Git 差异编辑 · 从差异直接进入编辑
+
+选中变更的文本文件，点击「编辑文件」。在「编辑」与「差异」之间切换会保留草稿。差异展示已保存的改动，点击保存才会写入本机或开发机。
+
+### 开发机拖放上传 · 把测试数据交给 Codex
+
+从 Finder 把文件或文件夹拖到侧栏顶部。核对或修改这台主机的上传目录，确认后上传。点击「复制路径」再粘贴到 Codex 对话中。同名项目不会被覆盖。
 
 ### 轻量 IDE · 顺手改一行配置
 
@@ -31,7 +45,7 @@ Flow 把技能、MCP 查询、子任务和测试结果放在一起。点开失�
 
 **让 Codex 工作，让你掌控全局。**
 
-**试用须知**　首次载入长对话可能占用较多内存，短对话仍可能出现 CPU 峰值。应用内显示 1.8.1（构建 46）。请使用下方源码安装步骤升级，保留原签名与路径。
+**试用须知**　首次载入长对话可能占用较多内存，短对话仍可能出现 CPU 峰值。应用内显示 1.8.3（构建 48）。请使用下方源码安装步骤升级，保留原签名与路径。
 
 ## 首次安装
 
@@ -143,7 +157,9 @@ Perch 在本机分析日志里可见的命令文本，覆盖本机、开发机�
 1. 在 `~/.ssh/config` 中设置主机别名，提前核验主机密钥。Perch 使用非交互式 SSH 并严格检查主机密钥。开发机需要 Git 和位于 `/usr/bin/python3` 的 Python 3.9 或更高版本。
 2. 点击菜单栏的折纸鸟，打开「设置 → 开发机设置」，选择别名并填写远程工作区的绝对路径。请选择真实目录，不能使用符号链接或文件系统根目录。
 3. 点击「测试连接」只读检查目录和 Git。保存后重新打开 Perch。别名和路径保存在本机偏好设置中，清除配置后重启生效。
-4. 在 Codex 中选择相同的 SSH 别名。Perch 每次请求会通过 SSH 发送内置 Python 辅助脚本。工作区范围限制远程文件和 Git 操作，交互式终端与 Docker 仍具有 SSH 用户的权限。使用容器功能需要可用的 Docker 命令行工具。
+4. 在 Codex 中选择相同的 SSH 别名。Perch 每次请求会通过 SSH 发送内置 Python 辅助脚本。工作区范围限制远程编辑器和 Git 操作，交互式终端与 Docker 仍具有 SSH 用户的权限。使用容器功能需要可用的 Docker 命令行工具。
+
+**上传目录**　点击上传栏中的路径，为当前主机指定已有、可写的绝对目录。目录可以在工作区之外，确认前请核对路径。上传文件夹时会跳过隐藏项，拒绝符号链接。上传不会自动向对话发送消息。
 
 ## 本机构建时保留辅助功能权限
 

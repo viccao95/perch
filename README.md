@@ -3,15 +3,29 @@
 <p align="center"><strong>Everything you need, right beside Codex.</strong></p>
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://viccao95.github.io/perch/">Website</a></p>
 
-**Perch 1.8.1-rc.1 · Source prerelease** brings a lightweight IDE, workflow monitoring and token analysis to one native macOS sidebar. Follow Codex across local and SSH chats, see which test failed, then open the diff or edit the file in place.
+**Perch 1.8.3 · main branch · Unreleased**
 
-[Download prerelease source ZIP](https://github.com/viccao95/perch/archive/refs/tags/v1.8.1-rc.1.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
+Manage several Git repositories, edit files right from a diff and drag files or folders from Finder to an SSH host. Keep Codex activity and token usage in the same native macOS sidebar.
+
+[Download main source ZIP](https://github.com/viccao95/perch/archive/refs/heads/main.zip) · [Installation](#first-installation) · [Release notes](CHANGELOG.md) · [MIT](LICENSE) · [macOS CI](https://github.com/viccao95/perch/actions/workflows/macos.yml)
 
 Apple Silicon · macOS 14+ · Xcode Command Line Tools · Build locally from source
 
-<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Orbit · Test retries, toolbox, Developer mode and token comparison"></p>
+<p align="center"><img src="Assets/en/demo.gif" width="800" alt="Orbit demo showing three Git repositories, a config diff, editing and a two-item SSH upload"></p>
 
-*Perch views rendered with fictional Orbit test data.*
+*Perch components with fictional Orbit data. No live connection is used in this demo.*
+
+### Multiple repositories · Which repo changed?
+
+Open Git in a local or SSH workspace. Each repository shows its branch and change count. Expand orbit-api to review its changes without scrolling through orbit-web.
+
+### Git diff editing · From a diff to the file
+
+Select a changed text file and choose Edit file. Switch between Edit and Diff without losing your draft. Diff shows saved changes. Save explicitly to update the file on your Mac or SSH host.
+
+### SSH uploads · From Finder to Codex
+
+Drag files or folders onto the sidebar header. Check the destination for this host and confirm. Choose Copy path and paste the remote paths into Codex. Existing items are never overwritten.
 
 ### Lightweight IDE · Tweak a setting in place
 
@@ -23,7 +37,7 @@ Flow brings skills, MCP requests, subagents and test outcomes together. Jump to 
 
 ### Tokens · Which turn used those tokens?
 
-Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing.Return to a recent chat to resume counting from an in-memory checkpoint when available.
+Go from session totals to individual turns. Compare Codex records with local estimates and find the turns with the largest cache gaps. Estimates use visible data and are unsuitable for billing. Return to a recent chat to resume counting from an in-memory checkpoint when available.
 
 ### Network health · Is Codex still responding?
 
@@ -31,7 +45,7 @@ Check 30 minutes of response history and see how much evidence supports the scor
 
 **Let Codex work. Stay in control.**
 
-**Before you try it** · Opening long chats can use substantial memory. Short chats can still show CPU spikes. The app displays 1.8.1 (build 46). Upgrade from source using your existing signer and app path.
+**Before you try it** · Opening long chats can use substantial memory. Short chats can still show CPU spikes. The app displays 1.8.3 (build 48). Upgrade from source using your existing signer and app path.
 
 ## First installation
 
@@ -143,7 +157,9 @@ After updating the optional SSH relay, noninteractive Bash commands in the confi
 1. Define a named host in `~/.ssh/config` and verify its host key independently. Perch uses noninteractive SSH with strict host-key checking. The host needs Git and Python 3.9+ at `/usr/bin/python3`.
 2. Choose **Settings → Remote settings** from the menu bar. Select the alias and enter a real absolute directory without symlinks. The filesystem root is rejected.
 3. Run the read-only connection test, save, and reopen Perch. The alias and path stay in local preferences. Clearing the binding takes effect on relaunch.
-4. Select the same alias in Codex. Perch sends its bundled Python helper over SSH for each request. The workspace limits remote file and Git operations. The interactive shell and Docker retain the SSH user's privileges. Docker features require a working Docker CLI.
+4. Select the same alias in Codex. Perch sends its bundled Python helper over SSH for each request. The workspace limits remote editor and Git operations. The interactive shell and Docker retain the SSH user's privileges. Docker features require a working Docker CLI.
+
+**Upload folder** · Click the destination in the upload bar to select an existing writable absolute directory for this host. It can be outside the workspace. Check the path before confirming. Hidden children are skipped and symbolic links are rejected. Uploading does not send a chat message.
 
 ## Keep Accessibility access across local builds
 

@@ -1,13 +1,13 @@
-// Run after bash Tests/render-activity.sh --tokens. Also run the standard render-activity suite. Both use synthetic data.
+// Run after bash Tests/render-activity.sh --workspace.
 import AppKit
 import ImageIO
 
 let frames = [
- ("multi-flow","Watch the retry","Test 8 of 12 is running. The timeout case passed on retry. See which skills Codex read, which GitHub checks it ran and what the agent finished.","复测到哪一步了？","12 项测试跑到第 8 项，超时用例复测通过。同一屏看清 Codex 读了哪些技能、查了几次 GitHub，以及子任务是否完成。"),
- ("tools-open","Open the toolbox","Check the diff, open a terminal or inspect a container. Fold the tools away to keep the test output in view.","就在侧栏里改","展开工具栏，查看 Git 差异、打开终端或检查容器。收起工具栏，继续看测试输出。"),
- ("developer","Trace a command","Switch to Developer mode. Expand a tool call to inspect its inputs, the shell command and the recorded result.","展开一次调用","切到开发者模式，沿着工具调用找到实际执行的命令，查看输入和记录下来的结果。"),
- ("tokens","Review the turn","All 12 tests passed. Compare the recorded token count with the local estimate before opening individual steps.","看这一轮的结果","12 项测试全部通过。先对照这一轮的官方 Token 记录和本地估算，再展开具体步骤。"),
- ("cache-gap","Find the gap","Turn 2 explains most of the difference. Select it to compare the recorded cache hit rate with the estimate from visible context.","找到偏差来源","第 2 轮对会话偏差的影响最大。选中这一轮，对照记录中的缓存命中率和基于可见上下文的估算。")
+ ("repos","Find the right repo","Orbit has three repositories. Open orbit-api on fix/timeout to review its one changed file.","先找对仓库","Orbit 下有三个仓库。展开 orbit-api，查看 fix/timeout 分支上唯一改动的文件。"),
+ ("patch","Review the diff","Codex raised the timeout from 5 to 15 seconds. Choose Edit file to adjust the retry count too.","从差异打开文件","Codex 把超时时间从 5 秒改为 15 秒。点击「编辑文件」，顺手调整重试次数。"),
+ ("edit","Keep your draft","Change retries to 3. Switch to Diff to check the saved changes, then return to Edit with your draft intact.","对照差异，保留草稿","把重试次数改为 3。切到「差异」查看已保存的改动，回到「编辑」时草稿还在。"),
+ ("drop","Drop from Finder","Drag retry.json and the fixtures folder onto the sidebar header. Check the destination before confirming.","从 Finder 拖入","把 retry.json 和 fixtures 文件夹拖到侧栏顶部。确认主机和目标目录后再上传。"),
+ ("copied","Share the path","Both items are on orbit-dev. Choose Copy path and paste the remote paths into your Codex chat.","复制开发机路径","两项都已上传至 orbit-dev。点击「复制路径」，粘贴到 Codex 对话，告诉它用哪些文件测试。")
 ]
 for lang in ["en","zh-Hans"] {
  let zh = lang != "en"
@@ -29,7 +29,7 @@ for lang in ["en","zh-Hans"] {
    (s as NSString).draw(with:NSRect(x:38,y:top-174,width:345,height:174),options:.usesLineFragmentOrigin,attributes:attrs)
   }
   NSImage(contentsOfFile:"Assets/Perch.png")!.draw(in:NSRect(x:32,y:455,width:72,height:72))
-  label("Perch   /   1.8.1-rc.1",439,17,.semibold,accent)
+  label("Perch   /   1.8.3",439,17,.semibold,accent)
   label(zh ? f.3:f.1,371,30,.bold,ink)
   label(zh ? f.4:f.2,310,18,.regular,ink)
   label((zh ? "模拟演示":"Simulated demo")+"     ·     0"+String(i+1)+" / 0"+String(frames.count),102,14,.medium,accent)
@@ -38,7 +38,8 @@ for lang in ["en","zh-Hans"] {
    NSBezierPath(roundedRect:NSRect(x:38+n*50,y:59,width:42,height:4),xRadius:2,yRadius:2).fill()
   }
   let panel=NSImage(contentsOfFile:"build/acceptance/"+lang+"-"+f.0+".png")!
-  let h=min(panel.size.height,520)
+  precondition(panel.size.height<=520 && panel.size.width<=340)
+  let h=panel.size.height
   let rect=NSRect(x:590-panel.size.width/2,y:292-h/2,width:panel.size.width,height:h)
   let mask=NSBezierPath(roundedRect:rect,xRadius:12,yRadius:12)
   NSGraphicsContext.saveGraphicsState()
